@@ -1,7 +1,7 @@
 import type { AudioCapture, AudioPermissionOptions, AudioPermissionSnapshot, CaptureSession } from "./captureContracts";
 import { release } from "node:os";
 import type { CaptureStatus, TranscriptSegment } from "./types";
-import { createRecallTranscriptNormalizer } from "./recallTranscript";
+import { createRecallTranscriptNormalizer, readRecallTranscript, type RecallTranscriptUpdate } from "./recallTranscript";
 
 type Sdk = typeof import("@recallai/desktop-sdk").default;
 type Callbacks = {
@@ -69,6 +69,9 @@ export class RecallCapture implements AudioCapture {
   private retiredWindows = new Set<string>();
   private normalizer = createRecallTranscriptNormalizer();
   private finalDrainUntil = 0;
+  // Defined from resume request until native confirmation. A rejected/cancelled
+  // request retains an empty buffer so its later stop cannot publish new audio.
+  private resumeUpdates?: RecallTranscriptUpdate[];
   private startProgress?: StartProgress;
 
   constructor(private readonly callbacks: Callbacks) {}
@@ -150,12 +153,29 @@ export class RecallCapture implements AudioCapture {
     }
     this.add("realtime-event", event => {
       if (!matched(event) || this.disposed) return;
-      const tailFinal = event.event === "transcript.data" && (
-        this.status === "pausing" || this.status === "stopping" || this.status === "resuming" ||
-        this.status === "paused" && Date.now() <= this.finalDrainUntil
-      );
-      if (this.status !== "recording" && !tailFinal) return;
-      const segment = this.normalizer.normalize(event);
+      const resuming = this.status === "resuming";
+      const tailFinal = event.event === "transcript.data" &&
+        (this.status === "pausing" || this.status === "paused" || this.status === "stopping");
+      if (this.status !== "recording" && !resuming && !tailFinal) return;
+      const update = readRecallTranscript(event);
+      if (!update) return;
+      if (resuming) {
+        // A final belonging to an already displayed row is independent of the
+        // resume result. New audio may be delivered synchronously by the SDK;
+        // keep its updates ordered until the native command is confirmed.
+        if (update.segment.isFinal) {
+          const old = this.normalizer.accept(update, true);
+          if (old !== undefined) {
+            if (old) this.callbacks.onTranscript(old);
+            return;
+          }
+        }
+        this.deferResumeUpdate(update);
+        return;
+      }
+      const ownedOnly = (this.status === "paused" && Date.now() > this.finalDrainUntil) ||
+        (this.status === "stopping" && this.resumeUpdates !== undefined);
+      const segment = this.normalizer.accept(update, ownedOnly);
       if (segment) this.callbacks.onTranscript(segment);
     });
     this.add("permission-status", event => {
@@ -183,6 +203,25 @@ export class RecallCapture implements AudioCapture {
       this.permissionChanged?.();
       if (this.status !== "stopping") this.failure("Recall 音频进程已退出，请停止会话后重试。");
     });
+  }
+
+  private deferResumeUpdate(update: RecallTranscriptUpdate): void {
+    const updates = this.resumeUpdates;
+    if (!updates) return;
+    if (updates.length >= 256) {
+      // Replace an older partial of the same utterance under sustained load.
+      // Silently dropping arbitrary finals would leave a misleading transcript.
+      const expendable = updates.findIndex(item => !item.segment.isFinal &&
+        item.channel === update.channel && item.utteranceIdentity === update.utteranceIdentity);
+      if (expendable < 0) {
+        updates.length = 0;
+        ++this.generation;
+        this.failure("恢复录音时积压的字幕过多，请停止并重新开始会话。");
+        return;
+      }
+      updates.splice(expendable, 1);
+    }
+    updates.push(update);
   }
 
   private rejectWaiter(message: string): void {
@@ -325,6 +364,7 @@ export class RecallCapture implements AudioCapture {
     const generation = ++this.generation;
     this.setState("starting");
     this.normalizer = createRecallTranscriptNormalizer();
+    this.resumeUpdates = undefined;
     const progress: StartProgress = { phase: "initializing", commandAcknowledged: false, recordingStarted: false };
     this.startProgress = progress;
     const work = (async () => {
@@ -372,7 +412,10 @@ export class RecallCapture implements AudioCapture {
     const generation = this.generation;
     // A provider may deliver a result synchronously from resumeRecording.
     // Its unfinished rows belong to a fresh application capture interval.
-    if (!pausing) this.normalizer.beginCaptureEpoch();
+    if (!pausing) {
+      this.normalizer.beginCaptureEpoch();
+      this.resumeUpdates = [];
+    }
     this.setState(pausing ? "pausing" : "resuming");
     if (pausing) this.finalDrainUntil = Date.now() + 2000;
     const work = Promise.resolve().then(() => this.command(pausing ? this.sdk!.pauseRecording({ windowId: id }) : this.sdk!.resumeRecording({ windowId: id }))).then(() => undefined);
@@ -381,12 +424,21 @@ export class RecallCapture implements AudioCapture {
       await this.deadline(work, pausing ? "暂停录音" : "恢复录音");
       this.assertGeneration(generation);
       if (pausing) this.finalDrainUntil = Date.now() + 2000;
+      const updates = this.resumeUpdates;
+      this.resumeUpdates = undefined;
       this.setState(pausing ? "paused" : "recording");
+      for (const update of updates || []) {
+        const segment = this.normalizer.accept(update);
+        if (segment) this.callbacks.onTranscript(segment);
+      }
     } catch (error) {
       if (generation !== this.generation || this.disposed) throw new Error("音频操作已取消。");
       throw this.failure(error instanceof CaptureFailure ? error.message : "Recall 未能确认暂停或恢复，请停止会话后重试。");
     }
-    finally { void work.finally(() => { if (this.operation === work) this.operation = undefined; }).catch(() => undefined); }
+    finally {
+      if (this.resumeUpdates) this.resumeUpdates.length = 0;
+      void work.finally(() => { if (this.operation === work) this.operation = undefined; }).catch(() => undefined);
+    }
   }
 
   pause(): Promise<void> { return this.change(true); }

@@ -63,6 +63,23 @@ test("paragraph policy has inclusive time/character boundaries and never splits 
   assert.deepEqual(project([oversized, segment("next", "后续", 10001, 11000)]).map(row => row.memberIds), [["long"], ["next"]]);
 });
 
+test("a visible tail keeps its paragraph when interim lengths and word timestamps change", () => {
+  const prefix = { id: "prefix", channelId: "system-channel", source: "system", captureEpoch: 0,
+    startMs: 0, endMs: 1000, text: "读".repeat(96), isFinal: true, receivedAt: 1000 };
+  // Starting with either side of the size cutoff must produce a stable layout.
+  for (const firstLength of [3, 5]) {
+    let displayed = project([prefix]);
+    for (const [length, final] of [[firstLength, false], [5, false], [4, false], [6, false], [6, true]]) {
+      const tail = { ...prefix, id: "tail", text: "字".repeat(length), isFinal: final,
+        startMs: final ? 990 : 1100, endMs: 1500 };
+      displayed = project([prefix, tail], displayed);
+      assert.deepEqual(displayed.map(p => p.memberIds), firstLength === 3 ? [["prefix", "tail"]] : [["prefix"], ["tail"]]);
+      assert.equal(displayed.map(p => p.text.slice(0, p.finalizedLength)).join(""), prefix.text + (final ? tail.text : ""));
+      assert.equal(displayed.map(p => p.text.slice(p.finalizedLength)).join(""), final ? "" : tail.text);
+    }
+  }
+});
+
 test("different explicit participants, source and capture epoch always form distinct paragraphs", () => {
   const a = { id: "a", text: "先看输入", source: "system", participantId: "remote-1", speaker: "Guest", channelId: channelIdFor("system", "remote-1", "Guest"), captureEpoch: 0, isFinal: true, receivedAt: 1000, startMs: 0, endMs: 500 };
   for (const overrides of [{ participantId: "remote-2" }, { participantId: undefined }, { source: "microphone" }, { captureEpoch: 1 }]) {

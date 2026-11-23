@@ -2,7 +2,7 @@
 
 `paragraphs.synthetic.json` 是人工编写的 post-normalizer 输入快照，调用生产 `projectTranscriptParagraphs()`；不是真实厂商事件、录音或识别质量证据。raw segment 的 id、文字、来源、participant、临时/最终状态和时间仍由原会话 owner 保留。
 
-展示采用相邻同 normalizer-owned channelId/capture epoch、音频间隔不超过 2500ms、合并后不超过 100 个 Unicode 字符的阅读策略。channelId 基于未截断的原始来源/参与者身份；显示名称和缩短后的 participantId 不参与重建身份。旧样本缺 channelId，或未知来源且没有参与者身份时，保守分段。缺时间、重叠/倒退、身份或来源切换、暂停恢复边界均分开；长 ASR 片段不会被截断。partial 立即显示，后续更新按原 id 替换，不等待 2500ms 后再显示。标点本身不强制断段。
+片段首次显示时，若前一条已定稿、两者的 channelId 和采集时段相同、音频间隔为 0–2500ms，且合并后不超过 100 个 Unicode 字符，可以合并为一个阅读段落。临时字幕立即显示。后续修订保留首次显示的段落位置，允许长度超过 100 字。已定稿文字保持正常亮度，尚在修订的句尾单独显示。channelId 使用原始来源和参与者身份；缺少可靠身份或时间的片段单独显示。暂停前后属于不同采集时段。
 
 ```sh
 node --test desktop-api/tests/transcript-paragraphs.test.mjs desktop-api/tests/recall-capture.test.mjs desktop-api/tests/live-session.test.mjs desktop-api/tests/conversation-context.test.mjs

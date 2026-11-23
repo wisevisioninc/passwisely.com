@@ -144,6 +144,18 @@ test("the production transcript projector renders three continuous final ASR row
   assert.equal(JSON.stringify(state), original);
 });
 
+test("a merged interim marks only its own text and keeps the caret inside that line", () => {
+  const prefix = { id: "previous", source: "microphone", channelId: "local", captureEpoch: 0,
+    text: "先检查范围", startMs: 0, endMs: 500, receivedAt: 1000, isFinal: true };
+  const tail = { ...prefix, id: "next", text: "再", startMs: 500, endMs: 700, isFinal: false };
+  const { dom: $ } = renderWorkspace(snapshot({ transcripts: [prefix, tail] }));
+  const row = $(".pw-live-segment");
+  assert.equal(row.length, 1);
+  assert.equal(row.find("p").text(), "先检查范围再");
+  assert.equal(row.find(".pw-live-interim").text(), "再");
+  assert.equal(row.find("p .pw-live-interim .pw-live-caret").length, 1);
+});
+
 test("sending requires usable context; partial ASR alone is not final context", () => {
   const segment = { id: "fixture-segment", source: "unknown", text: "一句待确认的语音", receivedAt: 1, isFinal: false };
   for (const transcripts of [[], [segment]]) {
@@ -356,7 +368,8 @@ async function clientWorkspace(initial, overrides = {}, initialBounds = { width:
   const react = { ...React,
     useState(initialState) {
       const index = si++;
-      if (!(index in states)) states[index] = index === 0 ? initial : initialState;
+      if (!(index in states)) states[index] = index === 0 ? initial :
+        typeof initialState === "function" ? initialState() : initialState;
       return [states[index], value => { states[index] = typeof value === "function" ? value(states[index]) : value; }];
     },
     useRef(initialRef) { const index = ri++; if (!(index in refs)) refs[index] = { current: initialRef }; return refs[index]; },

@@ -815,3 +815,97 @@ test("post-gap exclusion uses finite owner timing and retains its observed envel
     assert.equal(normalizer.normalize(unknown, 3000).id, current.id, "missing/nonfinite/inverted intervals are not exclusion evidence");
   });
 });
+
+test("late pause final completes its visible row; both channels resume in order only after confirmation", async t => {
+  let now = 100_000;
+  t.mock.method(Date, "now", () => now);
+  const h = harness({ platform: "darwin", arch: "arm64" });
+  const service = captureSession(t, h);
+  const mic = { id: 1, is_host: true }, system = { id: 2, is_host: false };
+  const send = (...args) => h.emit("realtime-event", event("source-1", ...args));
+  await service.start();
+  send("面试官稳，数", true, mic, 1);
+  send("暂停前", true, system, 2);
+  const [a, b] = service.getSnapshot().transcripts;
+  await service.pause();
+  now += 2150;
+  send("数组可以包含负数吗", false, mic, 1.05); // real revision need not share a prefix
+  send("未知声道或时间的新定稿", false, system, 30);
+  const paused = service.getSnapshot().transcripts;
+  assert.deepEqual(paused.map(r => [r.id, r.text, r.isFinal]), [
+    [a.id, "数组可以包含负数吗", true], [b.id, "暂停前", false],
+  ]);
+  let acknowledge;
+  h.sdk.resumeRecording = () => new Promise(resolve => {
+    acknowledge = resolve;
+    send("现在继", true, mic, 6);
+    send("现在继续", true, mic, 6.05);
+    h.emit("realtime-event", event("other-window", "忽略", true, mic, 7));
+  });
+  const resume = service.resume();
+  await tick();
+  assert.equal(service.getSnapshot().transcripts.length, 2, "keep new interim private until SDK acknowledgement");
+  acknowledge(); assert.equal((await resume).success, true);
+  const c = service.getSnapshot().transcripts[2];
+  assert.equal(c.text, "现在继续"); assert.equal(c.isFinal, false);
+  send("暂停前的系统字幕", false, system, 2);
+  send("现在继续。", false, mic, 6.1);
+  assert.deepEqual(service.getSnapshot().transcripts.map(r => [r.id, r.text, r.isFinal, r.captureEpoch]), [
+    [a.id, "数组可以包含负数吗", true, 0], [b.id, "暂停前的系统字幕", true, 0], [c.id, "现在继续。", true, 1],
+  ]);
+});
+
+test("unconfirmed resume discards fresh interim and final but keeps a proven old correction", async t => {
+  const h = harness({ platform: "darwin", arch: "arm64" });
+  const service = captureSession(t, h);
+  const send = (text, partial, start, utterance) => {
+    const value = event("source-1", text, partial, { id: 1, is_host: true }, start);
+    value.data.data.utterance_id = utterance;
+    h.emit("realtime-event", value);
+  };
+  await service.start();
+  send("旧草稿", true, 1, "old");
+  const old = service.getSnapshot().transcripts[0];
+  await service.pause();
+  h.sdk.resumeRecording = async () => {
+    send("新首字", true, 8, "new");
+    send("旧定稿", false, 1.1, "old");
+    send("失败区间的定稿", false, 8, "new");
+    throw Error("synthetic resume rejection");
+  };
+  assert.equal((await service.resume()).success, false);
+  assert.deepEqual(service.getSnapshot().transcripts.map(r => [r.id, r.text, r.isFinal, r.captureEpoch]),
+    [[old.id, "旧定稿", true, 0]]);
+});
+
+test("stop superseding an unconfirmed resume never publishes its buffered or trailing new speech", async () => {
+  const h = harness(), capture = h.create();
+  await capture.start(input);
+  h.emit("realtime-event", event("source-1", "old", true));
+  await capture.pause();
+  let acknowledge;
+  h.sdk.resumeRecording = () => new Promise(resolve => { acknowledge = resolve; });
+  const resume = capture.resume();
+  const rejected = assert.rejects(resume, /取消/);
+  await tick();
+  h.emit("realtime-event", event("source-1", "new interim", true, undefined, 8));
+  h.sdk.stopRecording = async ({ windowId }) => {
+    h.emit("realtime-event", event(windowId, "new final", false, undefined, 8));
+    h.emit("recording-ended", { window: { id: windowId } });
+  };
+  const stop = capture.stop();
+  acknowledge(); await rejected; await stop;
+  assert.deepEqual(h.transcripts.map(x => x.text), ["old"]);
+  await capture.dispose();
+});
+
+test("a rewritten pre-gap final touching the next partial cannot replace the resumed words", () => {
+  const n = harness().normalizer();
+  const a = n.normalize(event("owned", "unrelated draft", true, undefined, 1));
+  n.beginCaptureEpoch();
+  const b = n.normalize(event("owned", "新句", true, undefined, 1.5));
+  const ambiguous = n.normalize(event("owned", "完全改写", false, undefined, 1));
+  assert.notEqual(ambiguous.id, a.id);
+  assert.notEqual(ambiguous.id, b.id);
+  assert.equal(n.normalize(event("owned", "新句尾", false, undefined, 1.5)).id, b.id);
+});

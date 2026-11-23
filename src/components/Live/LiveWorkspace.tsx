@@ -102,6 +102,7 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
 }) {
   const api = window.electronAPI;
   const [snapshot, setSnapshot] = useState<LiveSnapshot | null>(null);
+  const [transcriptParagraphs, setTranscriptParagraphs] = useState(() => projectTranscriptParagraphs(snapshot?.transcripts ?? []));
   const snapshotRef = useRef<LiveSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -128,6 +129,8 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
   const [contentWidth, setContentWidth] = useState(0);
   const [pinned, setPinned] = useState(true);
   const scroll = useRef<HTMLDivElement>(null);
+  const transcriptBody = useRef<HTMLElement>(null);
+  const followedTranscript = useRef<{ sessionId: string; firstId: string; width: number; height: number } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
   const settingsAnchor = useRef<HTMLDivElement>(null);
@@ -161,6 +164,8 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
     alive.current = true;
     const accept = (next: LiveSnapshot) => {
       if (!alive.current || !isNewerLiveSnapshot(snapshotRef.current, next)) return;
+      const sameSession = snapshotRef.current?.sessionId === next.sessionId;
+      setTranscriptParagraphs(previous => projectTranscriptParagraphs(next.transcripts, sameSession ? previous : []));
       snapshotRef.current = next; setSnapshot(next); publishSnapshot.current?.(next); setLoading(false);
       if (["starting", "recording", "paused", "pausing", "resuming"].includes(next.captureStatus)) setContentOpened(true);
     };
@@ -278,7 +283,6 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
   useEffect(() => { if (!visible) { focusedOverlayControl.current = null; nativeGeometry.current = null; userWidth.current = false; userPosition.current = false; setViewport(null); setInteractive(false); void api.setOverlayFocus(false).catch(() => {}); } }, [visible, setInteractive]);
 
   const transcripts = snapshot?.transcripts ?? [];
-  const transcriptParagraphs = projectTranscriptParagraphs(transcripts);
   const answers = snapshot?.answers ?? [];
   const generating = answers.some(answer => answer.status === "preparing" || answer.status === "streaming");
   const hasTranscript = transcripts.some(segment => segment.isFinal && segment.text.trim());
@@ -303,10 +307,33 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
     pendingScroll.current = scrollOffsets.current[next]; setTab(next);
   };
   useLayoutEffect(() => {
-    if (!scroll.current || !visible || panel) return;
+    const body = transcriptBody.current;
+    if (!scroll.current || !visible || panel || !body) return;
+    if (tab === "transcript" && pinned && snapshot && transcripts.length > 0) {
+      // Keep the reading position when a revising tail loses a line. New text
+      // consumes the spare space. Cap it so even a large correction stays visible.
+      const width = body.offsetWidth, height = body.offsetHeight;
+      const last = followedTranscript.current;
+      const firstId = transcripts[0].id;
+      const sameView = last?.sessionId === snapshot.sessionId && last.firstId === firstId && last.width === width;
+      let spare = sameView ? Math.max(0, last.height - height) : 0;
+      if (spare > 0) {
+        const tail = body.querySelector("article:last-of-type p");
+        if (tail) {
+          const afterText = body.getBoundingClientRect().bottom - tail.getBoundingClientRect().bottom;
+          const lastLine = parseFloat(getComputedStyle(tail).lineHeight) || tail.clientHeight;
+          spare = Math.min(spare, Math.max(0, scroll.current.clientHeight - afterText - lastLine));
+        }
+      }
+      body.style.marginBottom = `${spare}px`;
+      followedTranscript.current = { sessionId: snapshot.sessionId, firstId, width, height: height + spare };
+    } else if (tab !== "transcript" || !transcripts.length) {
+      body.style.marginBottom = "";
+      followedTranscript.current = null;
+    }
     if (pendingScroll.current !== null) { scroll.current.scrollTop = pendingScroll.current; pendingScroll.current = null; }
     else if (pinned) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [snapshot?.transcripts, snapshot?.answers, visible, panel, tab, pinned]);
+  }, [snapshot?.transcripts, snapshot?.answers, visible, panel, tab, pinned, cardWidth]);
   useEffect(() => { if (manualInput && visible && !panel) { input.current?.focus(); void api.setOverlayFocus(true).catch(() => {}); } }, [manualInput, visible, panel]);
 
   const runCapture = async (operation: () => Promise<LiveResult>, action: "start" | "normal" | "stop" = "normal") => {
@@ -474,7 +501,7 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
         <button type="button" className="pw-live-back" onClick={() => setPanel(null)}><ChevronLeft size={13} />Back · {panel === "settings" ? "AI Settings / 语言" : panel === "resume" ? "Resume / 简历" : "Shortcuts"}</button>
         <div className="pw-live-settings-content">{panel === "settings" ? <AISettings runSettingsWrite={runAdvancedSettingsWrite} /> : panel === "resume" ? <ResumePanel /> : <dl className="pw-live-shortcuts">{QUICK_GUIDE_SHORTCUTS.map(([label, keys]) => <div key={label}><dt>{label}</dt><dd><LiveKeycaps keys={keys} /></dd></div>)}</dl>}</div>
       </div> : <>
-        <div className="pw-live-scroll" ref={scroll} style={{ maxHeight: viewport.height * 2 / 3 }} onScroll={event => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 50; setPinned(nearBottom); scrollOffsets.current[tab] = element.scrollTop; refreshPointerHit(); }}>
+        <div className={`pw-live-scroll${tab === "transcript" ? " pw-live-scroll-transcript" : ""}`} ref={scroll} style={{ maxHeight: viewport.height * 2 / 3 }} onScroll={event => { const element = event.currentTarget; const nearBottom = element.scrollHeight - element.scrollTop - element.clientHeight < 50; setPinned(nearBottom); scrollOffsets.current[tab] = element.scrollTop; refreshPointerHit(); }}>
           <section className="pw-live-response-view" aria-label="AI 回答" hidden={tab !== "answers"}>
             {answers.length === 0 ? <div className="pw-live-empty-response"><span className="pw-live-question">💡 Crack it</span><p>Ask about your screen or audio.</p></div> : answers.map(answer => <article className="pw-live-answer" key={answer.id}>
               <div className="pw-live-question">{answer.question || "💡 Crack it"}{answer.screenshotCount > 0 && <small><Camera size={10} />{answer.screenshotCount}</small>}</div>
@@ -484,10 +511,12 @@ export default function LiveWorkspace({ visible, onSnapshot, onProgramming, cred
               {(answer.error || answer.screenshotCleanupError) && <p className="pw-live-answer-error" role="alert">{answer.error || answer.screenshotCleanupError}</p>}
             </article>)}
           </section>
-          <section className="pw-live-transcript-view" aria-label="会话转录" hidden={tab !== "transcript"}>
+          <section ref={transcriptBody} className="pw-live-transcript-view" aria-label="会话转录" hidden={tab !== "transcript"}>
             {snapshot?.transcription && <p className="pw-live-context-note" aria-label="本次语音识别">本次：{snapshot.transcription.language === "zh" ? "中文" : "English"} · {snapshot.transcription.provider === "deepgram" ? "Deepgram" : "Recall"} · {snapshot.transcription.latency === "delayed" ? "分钟级（实验）" : "实时"}{snapshot.provider === "native-deepgram" ? " · macOS 原生双路采集" : ""}</p>}
             {transcripts.length === 0 ? <p className="pw-live-empty-transcript">{captureStatus === "starting" ? "Establishing connection…" : captureStatus === "paused" ? "Session paused" : captureStatus === "recording" ? "Listening for audio…" : 'Click "Start Interview" to create your first transcript.'}</p> : transcriptParagraphs.map(segment => <article className={`pw-live-segment source-${segment.source} ${segment.isFinal ? "final" : "partial"}`} key={segment.id} aria-label={`${SOURCE_LABELS[segment.source]}${segment.isFinal ? "" : " · 识别中"}`} title={`${SOURCE_LABELS[segment.source]} · ${clockLabel(segment.receivedAt)}`}>
-              <p>{segment.text}</p>{segment.source === "unknown" && <small>来源未知</small>}{!segment.isFinal && <span className="pw-live-caret" aria-hidden="true" />}
+              <p>{segment.text.slice(0, segment.finalizedLength)}{!segment.isFinal &&
+                <span className="pw-live-interim">{segment.text.slice(segment.finalizedLength)}<span className="pw-live-caret" aria-hidden="true" /></span>}</p>
+              {segment.source === "unknown" && <small>来源未知</small>}
             </article>)}
             {snapshot?.transcriptTruncated && <p className="pw-live-context-note">Earlier transcript exceeded the retention limit.</p>}
           </section>

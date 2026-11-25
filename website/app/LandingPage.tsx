@@ -1239,7 +1239,7 @@ export function LandingPage({
               </div>
             </div>
             <div className="pw-hero-stage">
-              <LandingDemo locale={locale} compact />
+              <LandingDemo locale={locale} />
             </div>
             <div className="pw-capabilities">
               <span>

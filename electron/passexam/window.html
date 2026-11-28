@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>PassExam</title>
+    <link rel="stylesheet" href="window.css">
+    <script src="window.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>PassExam</h1>
+      <form id="sign-in" hidden>
+        <h2>登录 PassWisely</h2>
+        <label>邮箱<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+        <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+        <button type="submit">登录</button>
+      </form>
+      <section id="results" hidden>
+        <header>
+          <h2>提取的题目与答案</h2>
+          <button type="button" id="refresh-results">刷新</button>
+        </header>
+        <div id="result-list"></div>
+      </section>
+      <p id="status" role="status"></p>
+    </main>
+  </body>
+</html>

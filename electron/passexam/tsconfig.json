@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.electron.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "../../dist-electron/passexam",
+    "strict": true,
+    "noEmitOnError": true
+  },
+  "include": ["main.ts", "preload.ts"]
+}

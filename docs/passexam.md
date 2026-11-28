@@ -1,0 +1,23 @@
+# PassExam
+
+PassExam 是独立的 macOS 应用，使用 PassWisely 账号。菜单栏提供登录、选择显示器、开始、停止和结果查看。每次启动采集都要确认所选屏幕及上传用途，并允许 macOS 的屏幕录制权限。
+
+采集开始后立即截图，后续两次采集至少相隔 60 秒。同一时间只处理一张截图。菜单栏持续显示采集状态。锁屏、休眠、退出、登出、所选显示器断开或手动停止会结束当前采集。
+
+## 构建
+
+```sh
+npm ci
+npm run passexam:build
+```
+
+构建产物写入 `release/passexam/`，采用本地临时签名。如已下载匹配版本和架构的 Electron ZIP，可以将 `PASSEXAM_ELECTRON_DIST` 指向存放 ZIP 的目录。只需检查编译时，运行 `npm run passexam:stage`。
+
+## PassWisely 服务端
+
+部署该版本前，先在目标 Supabase 数据库应用 [0012_passexam.sql](../website/supabase/migrations/0012_passexam.sql)，并确认默认共享模型支持图片输入。桌面端默认沿用 PassWisely 的 HTTPS API 地址。开发环境可以用 `PASSWISELY_API_URL` 指定测试服务的 API 基地址。
+
+- `POST /api/desktop/passexam` 接收不超过 6 MiB 的 PNG 或 JPEG，使用 PassWisely 桌面账号鉴权和现有模型点数规则。
+- 服务端先提取可读题面，以 Markdown 保留段落、列表、公式、表格和代码缩进。截图像素、字体和图片位置无法通过 Markdown 原样复刻。题目关键内容缺失或无法辨认时跳过。
+- 服务端按账号缓存相同截图的哈希，并在识别后按规范化题面去重。不同截图识别为同一道题时复用答案。新题的识别和答题各调用一次模型。
+- `GET /api/desktop/passexam` 返回同一账号最近 30 条结果。服务器保留每个账号最近 300 条完整题面和答案。截图用于模型处理，PassExam 的数据库仅保存题面、答案和哈希。

@@ -1,9 +1,10 @@
-import { app, desktopCapturer, screen, shell, systemPreferences, type Display } from "electron";
+import { app, screen, shell, systemPreferences, type Display } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { MAX_SCREENSHOTS } from "./screenshotLimits";
 import { ScreenshotFailure, screenshotFailureMessage, type ScreenAccessStatus, type ScreenshotStage } from "./screenshotFailure";
+import { captureDisplayThumbnail, physicalDisplaySize } from "./DisplayCapture";
 
 export interface ScreenshotMutationResult {
   success: boolean;
@@ -118,27 +119,10 @@ export class ScreenshotHelper {
     } catch (error) { throw this.captureFailure("display-selection", error); }
   }
   private async captureThumbnail(display: Display, thumbnailSize: Electron.Size): Promise<Electron.NativeImage> {
-    let sources: Electron.DesktopCapturerSource[];
-    try {
-      sources = await desktopCapturer.getSources({
-        types: ["screen"],
-        thumbnailSize,
-        fetchWindowIcons: false,
-      });
-    } catch (error) { throw this.captureFailure("screen-enumeration", error); }
-    const source = sources.find(candidate => candidate.display_id === String(display.id));
-    if (!source) throw this.captureFailure("display-selection", `The selected display (${display.id}) was not returned by the capture backend. Verify it is connected.`);
-    try {
-      if (source.thumbnail.isEmpty()) throw new Error("The selected display returned an empty image.");
-    } catch (error) { throw this.captureFailure("thumbnail", error); }
-    return source.thumbnail;
+    return captureDisplayThumbnail(display, thumbnailSize, (stage, error) => this.captureFailure(stage, error));
   }
   private async captureScreenshot(display: Display): Promise<Buffer> {
-    const scaleFactor = display.scaleFactor || 1;
-    const thumbnail = await this.captureThumbnail(display, {
-      width: Math.max(1, Math.round(display.size.width * scaleFactor)),
-      height: Math.max(1, Math.round(display.size.height * scaleFactor)),
-    });
+    const thumbnail = await this.captureThumbnail(display, physicalDisplaySize(display));
     try {
       const png = thumbnail.toPNG();
       if (!Buffer.isBuffer(png) || png.length === 0) throw new Error("PNG conversion returned no image data.");

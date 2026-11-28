@@ -11,6 +11,8 @@
     "build:unpacked": "npm run typecheck && npm run clean && npm run build:assets && electron-builder --dir",
     "dist:mac": "npm run typecheck && npm run clean && npm run build:assets && electron-builder --mac",
     "dist:win": "npm run typecheck && npm run clean && npm run build:assets && electron-builder --win",
+    "passexam:stage": "node scripts/build-passexam.mjs --stage",
+    "passexam:build": "node scripts/build-passexam.mjs",
     "notarize:mac": "node scripts/manual-notarize.js",
     "desktop-api:start": "node desktop-api/server.mjs",
     "test:desktop-api": "node --test desktop-api/tests/*.test.mjs",

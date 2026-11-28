@@ -11,6 +11,7 @@ import type {
   ResumeRequest,
   ResumeResult,
 } from "./resumeTypes";
+import type { PassExamImage, PassExamResult } from "./passexam/captureSession";
 
 export interface AccountUser {
   id: string;
@@ -32,6 +33,7 @@ class AccountRequestError extends Error {
   constructor(
     message: string,
     public readonly code?: string,
+    public readonly status?: number,
   ) {
     super(message);
   }
@@ -40,6 +42,13 @@ class AccountRequestError extends Error {
 interface StoredAccount {
   encryptedToken?: string;
   plainToken?: string;
+}
+
+function isPassExamResult(value: unknown): value is PassExamResult {
+  if (!value || typeof value !== "object") return false;
+  const result = value as Partial<PassExamResult>;
+  return typeof result.id === "string" && typeof result.questionMarkdown === "string" &&
+    typeof result.answerMarkdown === "string" && typeof result.createdAt === "string";
 }
 
 export class AccountService {
@@ -99,11 +108,12 @@ export class AccountService {
     endpoint: string,
     init: RequestInit = {},
     authenticated = false,
+    timeoutMs = 20_000,
   ): Promise<T> {
     const headers = new Headers(init.headers);
     let requestToken = "";
     headers.set("accept", "application/json");
-    if (init.body) headers.set("content-type", "application/json");
+    if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
     if (authenticated) {
       const token = this.getToken();
       if (!token) { this.authenticationLost(); throw new Error("Please sign in."); }
@@ -113,7 +123,7 @@ export class AccountService {
     const response = await fetch(`${this.endpoints.apiBase}${endpoint}`, {
       ...init,
       headers,
-      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000),
+      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     const payload = (await response.json().catch(() => ({}))) as T & {
       error?: string;
@@ -129,6 +139,7 @@ export class AccountService {
       throw new AccountRequestError(
         payload.error || `Account service error (${response.status}).`,
         payload.code,
+        response.status,
       );
     }
     return payload;
@@ -139,13 +150,16 @@ export class AccountService {
     email: string,
     password: string,
     locale: "zh" | "en",
+    signal?: AbortSignal,
   ): Promise<AccountResult> {
     try {
       const result = await this.request<AccountResult>(`/auth/${endpoint}`, {
         method: "POST",
         body: JSON.stringify({ email, password, locale, client: "desktop" }),
+        ...(signal ? { signal, redirect: "error" } : {}),
       });
       if (!result.token || !result.user) throw new Error("Invalid account response.");
+      signal?.throwIfAborted();
       this.setToken(result.token);
       return { success: true, user: result.user };
     } catch (error) {
@@ -158,8 +172,28 @@ export class AccountService {
     }
   }
 
-  public login(email: string, password: string): Promise<AccountResult> {
-    return this.authenticate("login", email, password, "en");
+  public login(email: string, password: string, signal?: AbortSignal): Promise<AccountResult> {
+    return this.authenticate("login", email, password, "en", signal);
+  }
+
+  public async uploadPassExamScreenshot(image: PassExamImage, signal: AbortSignal): Promise<void> {
+    try {
+      await this.request("/desktop/passexam", {
+        method: "POST",
+        body: new Uint8Array(image.bytes),
+        headers: { "content-type": image.mediaType },
+        signal,
+        redirect: "error",
+      }, true, 120_000);
+    } catch (error) {
+      if (!(error instanceof AccountRequestError && error.status === 409)) throw error;
+    }
+  }
+
+  public async getPassExamResults(signal: AbortSignal): Promise<PassExamResult[]> {
+    const response = await this.request<{ results?: unknown }>("/desktop/passexam", { signal, redirect: "error" }, true);
+    if (!Array.isArray(response.results) || !response.results.every(isPassExamResult)) throw new Error("Invalid PassExam response.");
+    return response.results;
   }
 
   public async createRecallUpload(sessionId: string, signal: AbortSignal, profileId: TranscriptionProfileId = DEFAULT_TRANSCRIPTION_PROFILE): Promise<{ uploadToken: string; uploadId: string; apiUrl: string; transcriptionProfile?: TranscriptionProfileId }> {

@@ -80,9 +80,9 @@ function initialize(): void {
     upload: async (image, signal) => {
       if (powerMonitor.getSystemIdleState(1) === "locked") {
         stop("屏幕已锁定，已停止");
-        return;
+        return "accepted";
       }
-      await account.uploadPassExamScreenshot(image, signal);
+      return account.uploadPassExamScreenshot(image, signal);
     },
     onStatus: message => { status = message; refreshTray(); },
   });
@@ -124,9 +124,9 @@ function initialize(): void {
     tray.setContextMenu(Menu.buildFromTemplate([
       { label: `PassExam · ${status}`, enabled: false },
       { type: "separator" },
-      { label: signedIn ? "查看结果…" : "登录 PassWisely…", click: openPanel },
+      { label: signedIn ? "查看结果…" : "登录或注册…", click: openPanel },
       { label: "开始采集", submenu: displays, enabled: canStart() && displays.length > 0 },
-      { label: "停止采集", click: () => stop(), enabled: active || consentOpen },
+      { label: "结束本次采集", click: () => stop("本次采集已结束"), enabled: active || consentOpen },
       { label: "屏幕录制权限…", click: () => { void managePermissions(); }, visible: process.platform === "darwin" },
       { label: "退出登录", click: signOut, enabled: signedIn },
       { type: "separator" },
@@ -160,7 +160,7 @@ function initialize(): void {
         type: "warning",
         title: "PassExam",
         message: `开始采集「${displayName}」？`,
-        detail: `请仅采集你有权使用的练习材料。PassExam 最多每分钟截取一张该显示器的完整画面，上传至 ${destination.href}，由服务端调用大模型提取题目和生成答案。题目与答案保存在你的账号下。可以随时在 PassExam 菜单中停止。`,
+        detail: `请仅采集你有权使用的练习材料。PassExam 最多每分钟截取一张该显示器的完整画面，上传至 ${destination.href}，由服务端调用大模型提取题目和生成答案。题目与答案保存在你的账号下。练习结束后，请在 PassExam 菜单中选择「结束本次采集」。`,
         buttons: ["取消", "同意并开始"],
         defaultId: 0,
         cancelId: 0,
@@ -192,8 +192,11 @@ function initialize(): void {
   }
 
   function openPanel(): void {
-    if (quitting || locked || sleeping) return;
-    if (panel) { panel.show(); panel.focus(); return; }
+    if (quitting || locked || sleeping || powerMonitor.getSystemIdleState(1) === "locked") return;
+    if (panel) {
+      if (!panelLifetime?.signal.aborted) { panel.show(); panel.focus(); }
+      return;
+    }
     const window = new BrowserWindow({
       title: "PassExam",
       width: 680,
@@ -231,14 +234,37 @@ function initialize(): void {
     senderSignal(event).throwIfAborted();
     return Boolean(account.getToken());
   });
-  ipcMain.handle("passexam:sign-in", async (event, email: unknown, password: unknown) => {
+  ipcMain.handle("passexam:authenticate", async (event, mode: unknown, email: unknown, password: unknown) => {
     const signal = senderSignal(event);
-    if (signingIn || account.getToken() || typeof email !== "string" || !email.trim() || email.length > 254 ||
-      typeof password !== "string" || !password || password.length > 1024) return false;
+    signal.throwIfAborted();
+    if (signingIn || account.getToken()) return { success: false, message: "登录状态已变化，请重新打开窗口。" };
+    if ((mode !== "login" && mode !== "register") ||
+        typeof email !== "string" || !email.trim() || email.length > 254 ||
+        typeof password !== "string" || !password || password.length > 1024) {
+      return { success: false, message: "请输入有效的邮箱和密码。" };
+    }
+    const registering = mode === "register";
+    if (registering && (password.length < 10 || password.length > 128 || !/[A-Za-z]/.test(password) || !/\d/.test(password))) {
+      return { success: false, message: "密码须为 10 至 128 个字符，且包含字母和数字。" };
+    }
     signingIn = true;
     try {
-      const result = await account.login(email.trim(), password, signal);
-      return result.success;
+      const result = registering
+        ? await account.register(email.trim(), password, "zh", signal)
+        : await account.login(email.trim(), password, signal);
+      if (result.success) {
+        status = "已登录，等待开始采集";
+        setImmediate(() => {
+          if (panelLifetime?.signal === signal && !signal.aborted) closePanel();
+        });
+        return { success: true };
+      }
+      if (result.errorCode === "registration_closed") return { success: false, message: "注册暂时关闭，请稍后再试。" };
+      if (registering && result.errorStatus === 409) return { success: false, message: "该邮箱已注册，请登录。" };
+      if (result.errorCode === "invalid_password") return { success: false, message: "密码不正确。" };
+      if (result.errorCode === "email_not_found") return { success: false, message: "该邮箱尚未注册。" };
+      if (registering && result.errorStatus === 400) return { success: false, message: "请检查邮箱格式和密码要求。" };
+      return { success: false, message: registering ? "暂时无法注册，请检查网络后重试。" : "暂时无法登录，请检查账号和网络后重试。" };
     } finally {
       signingIn = false;
       refreshTray();
@@ -257,11 +283,16 @@ function initialize(): void {
     else refreshTray();
   });
   app.on("before-quit", () => { quitting = true; stop(); closePanel(); });
-  app.on("second-instance", () => tray.popUpContextMenu());
-  app.on("activate", () => tray.popUpContextMenu());
+  const showApplication = () => {
+    if (account.getToken()) tray.popUpContextMenu();
+    else openPanel();
+  };
+  app.on("second-instance", showApplication);
+  app.on("activate", showApplication);
   if (process.platform === "win32") tray.on("click", () => tray.popUpContextMenu());
   if (!supported) status = "此平台不支持采集";
   refreshTray();
+  if (!account.getToken()) openPanel();
 }
 
 if (!app.requestSingleInstanceLock()) {

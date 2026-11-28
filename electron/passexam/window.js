@@ -1,9 +1,32 @@
-const signIn = document.querySelector("#sign-in");
-const signInButton = signIn.querySelector("button");
+const authPanel = document.querySelector("#auth-panel");
+const authForm = document.querySelector("#auth-form");
+const authHeading = document.querySelector("#auth-heading");
+const authButton = authForm.querySelector('button[type="submit"]');
+const switchAuthButton = document.querySelector("#switch-auth");
+const passwordRequirements = document.querySelector("#password-requirements");
+const passwordField = authForm.elements.password;
 const results = document.querySelector("#results");
 const resultList = document.querySelector("#result-list");
 const refreshButton = document.querySelector("#refresh-results");
 const status = document.querySelector("#status");
+let authMode = "login";
+
+function showAuth(mode) {
+  authMode = mode;
+  const registering = mode === "register";
+  authHeading.textContent = registering ? "注册 PassWisely 账号" : "登录 PassWisely";
+  authButton.textContent = registering ? "注册并登录" : "登录";
+  switchAuthButton.textContent = registering ? "已有账号？登录" : "注册账号";
+  passwordField.value = "";
+  passwordField.autocomplete = registering ? "new-password" : "current-password";
+  passwordField.maxLength = registering ? 128 : 1024;
+  passwordField.minLength = registering ? 10 : 1;
+  passwordRequirements.hidden = !registering;
+  if (registering) passwordField.setAttribute("aria-describedby", passwordRequirements.id);
+  else passwordField.removeAttribute("aria-describedby");
+  authPanel.hidden = false;
+  results.hidden = true;
+}
 
 function createTextElement(tag, text) {
   const element = document.createElement(tag);
@@ -25,7 +48,7 @@ function showResult(result) {
 }
 
 async function refreshResults() {
-  signIn.hidden = true;
+  authPanel.hidden = true;
   results.hidden = false;
   refreshButton.disabled = true;
   status.textContent = "正在读取结果…";
@@ -38,8 +61,7 @@ async function refreshResults() {
     if (await window.passExam.isSignedIn().catch(() => false)) {
       status.textContent = "暂时无法读取结果，请稍后刷新。";
     } else {
-      signIn.hidden = false;
-      results.hidden = true;
+      showAuth("login");
       status.textContent = "请重新登录。";
     }
   } finally {
@@ -47,27 +69,32 @@ async function refreshResults() {
   }
 }
 
-signIn.addEventListener("submit", async event => {
+authForm.addEventListener("submit", async event => {
   event.preventDefault();
-  signInButton.disabled = true;
-  status.textContent = "正在登录…";
-  const password = signIn.elements.password.value;
-  signIn.elements.password.value = "";
+  if (authButton.disabled) return;
+  authButton.disabled = true;
+  switchAuthButton.disabled = true;
+  const registering = authMode === "register";
+  status.textContent = registering ? "正在注册…" : "正在登录…";
+  const password = passwordField.value;
+  passwordField.value = "";
   try {
-    if (await window.passExam.signIn(signIn.elements.email.value, password)) {
-      await refreshResults();
-    } else {
-      status.textContent = "登录失败，请检查账号、密码和网络。";
-    }
+    const result = await window.passExam.authenticate(authMode, authForm.elements.email.value, password);
+    status.textContent = result.success ? "已登录。可在 PassExam 菜单栏开始采集。" : result.message;
   } catch {
-    status.textContent = "暂时无法登录。";
+    status.textContent = registering ? "暂时无法注册。" : "暂时无法登录。";
   } finally {
-    signInButton.disabled = false;
+    authButton.disabled = false;
+    switchAuthButton.disabled = false;
   }
 });
 
+switchAuthButton.addEventListener("click", () => {
+  showAuth(authMode === "login" ? "register" : "login");
+  status.textContent = "";
+});
 refreshButton.addEventListener("click", refreshResults);
 window.passExam.isSignedIn().then(signedIn => {
   if (signedIn) void refreshResults();
-  else signIn.hidden = false;
+  else showAuth("login");
 }).catch(() => { status.textContent = "无法读取登录状态。"; });

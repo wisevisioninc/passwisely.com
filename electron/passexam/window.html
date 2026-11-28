@@ -11,12 +11,18 @@
   <body>
     <main>
       <h1>PassExam</h1>
-      <form id="sign-in" hidden>
-        <h2>登录 PassWisely</h2>
-        <label>邮箱<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-        <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
-        <button type="submit">登录</button>
-      </form>
+      <section id="auth-panel" aria-labelledby="auth-heading" hidden>
+        <h2 id="auth-heading">登录 PassWisely</h2>
+        <form id="auth-form">
+          <label>邮箱<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+          <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+          <p id="password-requirements" hidden>10 至 128 个字符，包含字母和数字。</p>
+          <div class="auth-actions">
+            <button type="submit">登录</button>
+            <button type="button" id="switch-auth" aria-controls="auth-form">注册账号</button>
+          </div>
+        </form>
+      </section>
       <section id="results" hidden>
         <header>
           <h2>提取的题目与答案</h2>

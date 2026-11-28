@@ -5,6 +5,8 @@ export interface PassExamImage {
   mediaType: "image/png" | "image/jpeg";
 }
 
+export type PassExamUploadOutcome = "accepted" | "retry-next-capture";
+
 export interface PassExamResult {
   id: string;
   questionMarkdown: string;
@@ -16,7 +18,7 @@ type CaptureRun = { displayId: number; abort: AbortController };
 
 interface CaptureDependencies {
   capture: (displayId: number, signal: AbortSignal) => Promise<PassExamImage>;
-  upload: (image: PassExamImage, signal: AbortSignal) => Promise<void>;
+  upload: (image: PassExamImage, signal: AbortSignal) => Promise<PassExamUploadOutcome>;
   onStatus: (message: string) => void;
   now?: () => number;
   schedule?: typeof setTimeout;
@@ -75,7 +77,10 @@ export class PassExamCaptureSession {
     try {
       const image = await this.deps.capture(run.displayId, signal);
       signal.throwIfAborted();
-      await this.deps.upload(image, signal);
+      const outcome = await this.deps.upload(image, signal);
+      if (this.run === run) {
+        this.deps.onStatus(outcome === "retry-next-capture" ? "本次上传失败，下次采集继续" : "采集中");
+      }
     } catch {
       if (this.run === run) this.stop("采集或上传失败，已停止");
     } finally {

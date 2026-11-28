@@ -19,7 +19,7 @@ export function createProductionTsLoader({ mocks = {}, console: consoleOverride 
     const module = { exports: {} };
     modules.set(filename, module);
     const require = createRequire(filename);
-    new Function("require", "module", "exports", "console", "process", javascript)(id => {
+    new Function("require", "module", "exports", "console", "process", "__dirname", javascript)(id => {
       if (id in mocks) return mocks[id];
       if (id.endsWith(".css")) return {};
       if (!id.startsWith(".")) return require(id);
@@ -27,7 +27,7 @@ export function createProductionTsLoader({ mocks = {}, console: consoleOverride 
       const dependency = [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts"), path.join(base, "index.tsx")].find(candidate => existsSync(candidate) && statSync(candidate).isFile());
       if (!dependency) throw new Error(`Production dependency not found: ${base}`);
       return load(dependency);
-    }, module, module.exports, consoleOverride, processBoundary);
+    }, module, module.exports, consoleOverride, processBoundary, path.dirname(filename));
     return module.exports;
   }
   return load;

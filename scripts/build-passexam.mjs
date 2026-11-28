@@ -27,7 +27,7 @@ for (const file of ["window.html", "window.js", "window.css"]) {
 writeFileSync(path.join(appDir, "package.json"), JSON.stringify({
   name: "passexam",
   productName: "PassExam",
-  version: "0.1.0",
+  version: "0.2.0",
   description: "Practice question capture and review with PassWisely",
   author: "PassWisely",
   main: "electron/passexam/main.js",

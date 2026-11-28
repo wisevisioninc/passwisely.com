@@ -11,7 +11,7 @@ import type {
   ResumeRequest,
   ResumeResult,
 } from "./resumeTypes";
-import type { PassExamImage, PassExamResult } from "./passexam/captureSession";
+import type { PassExamImage, PassExamResult, PassExamUploadOutcome } from "./passexam/captureSession";
 
 export interface AccountUser {
   id: string;
@@ -27,6 +27,7 @@ export interface AccountResult {
   token?: string;
   error?: string;
   errorCode?: string;
+  errorStatus?: number;
 }
 
 class AccountRequestError extends Error {
@@ -168,6 +169,8 @@ export class AccountService {
         error: error instanceof Error ? error.message : "Account request failed.",
         errorCode:
           error instanceof AccountRequestError ? error.code : undefined,
+        errorStatus:
+          error instanceof AccountRequestError ? error.status : undefined,
       };
     }
   }
@@ -176,7 +179,7 @@ export class AccountService {
     return this.authenticate("login", email, password, "en", signal);
   }
 
-  public async uploadPassExamScreenshot(image: PassExamImage, signal: AbortSignal): Promise<void> {
+  public async uploadPassExamScreenshot(image: PassExamImage, signal: AbortSignal): Promise<PassExamUploadOutcome> {
     try {
       await this.request("/desktop/passexam", {
         method: "POST",
@@ -185,8 +188,17 @@ export class AccountService {
         signal,
         redirect: "error",
       }, true, 120_000);
+      return "accepted";
     } catch (error) {
-      if (!(error instanceof AccountRequestError && error.status === 409)) throw error;
+      signal.throwIfAborted();
+      if (error instanceof AccountRequestError) {
+        if (error.status === 409) return "accepted";
+        if (error.status === 429 || (error.status ?? 0) >= 500) return "retry-next-capture";
+      }
+      if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) {
+        return "retry-next-capture";
+      }
+      throw error;
     }
   }
 
@@ -259,8 +271,9 @@ export class AccountService {
     email: string,
     password: string,
     locale: "zh" | "en",
+    signal?: AbortSignal,
   ): Promise<AccountResult> {
-    return this.authenticate("register", email, password, locale);
+    return this.authenticate("register", email, password, locale, signal);
   }
 
   public async requestPasswordReset(email: string): Promise<AccountResult> {

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("passExam", {
   isSignedIn: (): Promise<boolean> => ipcRenderer.invoke("passexam:is-signed-in"),
-  signIn: (email: string, password: string): Promise<boolean> => ipcRenderer.invoke("passexam:sign-in", email, password),
+  authenticate: (mode: "login" | "register", email: string, password: string): Promise<{ success: boolean; message?: string }> =>
+    ipcRenderer.invoke("passexam:authenticate", mode, email, password),
   results: () => ipcRenderer.invoke("passexam:results"),
 });

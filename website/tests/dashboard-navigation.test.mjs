@@ -86,19 +86,30 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
 }
 function browser(t, { search = "", hash = "", pathname = "/" } = {}) {
   const listeners = new Map(), assigned = [], replaced = [];
+  const visibilityListeners = new Set();
   const originals = []; cleanups.set(t, []);
   const values = {
     window: { location: { search, hash, pathname, assign: value => assigned.push(value), replace: value => replaced.push(value), reload: noop },
       history: { replaceState: noop }, addEventListener(name, callback) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); },
       removeEventListener(name, callback) { listeners.get(name)?.delete(callback); }, setInterval: () => 1, clearInterval: noop },
-    document: { documentElement: {}, querySelector: () => null, body: { style: {} }, addEventListener: noop, removeEventListener: noop, activeElement: null },
+    document: { documentElement: {}, querySelector: () => null, body: { style: {} }, activeElement: null,
+      visibilityState: "visible",
+      addEventListener(name, callback) { if (name === "visibilitychange") visibilityListeners.add(callback); },
+      removeEventListener(name, callback) { if (name === "visibilitychange") visibilityListeners.delete(callback); } },
     navigator: { language: "en" }, localStorage: { getItem: () => "en", setItem: noop },
     FormData: class { constructor(form) { this.fields = form.fields; } get(name) { return this.fields[name] ?? null; } },
   };
   for (const [key, value] of Object.entries(values)) { const previous = Object.getOwnPropertyDescriptor(globalThis, key); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     originals.push([key, previous]); }
   t.after(() => { for (const cleanup of cleanups.get(t)) cleanup(); for (const [key, previous] of originals) { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key]; } });
-  return { assigned, replaced, dispatch(name) { for (const callback of [...(listeners.get(name) || [])]) callback(); } };
+  return {
+    assigned, replaced,
+    dispatch(name) { for (const callback of [...(listeners.get(name) || [])]) callback(); },
+    visibility(state) {
+      values.document.visibilityState = state;
+      for (const callback of [...visibilityListeners]) callback();
+    },
+  };
 }
 const submit = async tree => { const form = walk(tree, e => e.type === "form")[0]; assert.ok(form); await form.props.onSubmit({ preventDefault: noop, currentTarget: { fields: { email: "account-a@example.invalid", password: "fixture-password-123" } } }); };
 async function mounted(app) { await app.ready(); app.render(); app.flushEffects(); await settle(); const tree = app.render(); app.flushEffects(); return tree; }
@@ -224,6 +235,115 @@ test("PassExam refresh distinguishes a temporary error from an empty account", a
   section = app.passExam(app.render());
   assert.match(text(section), /No practice results yet/);
   assert.doesNotMatch(text(section), /could not be loaded/);
+  assert.equal(reads, 2);
+});
+
+test("PassExam keeps results open, refreshes every 30 seconds, and pauses outside the active tab or panel", async t => {
+  const b = browser(t, { pathname: "/dashboard", hash: "#passexam" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = { id: "first", createdAt: "2026-11-28T11:00:00Z",
+    questionMarkdown: "Earlier practice question", answerMarkdown: "Earlier reference answer" };
+  const newest = { id: "newest", createdAt: "2026-11-28T11:01:00Z",
+    questionMarkdown: "New practice question", answerMarkdown: "New reference answer" };
+  const interrupted = deferred();
+  const signals = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.startsWith("/api/account/usage")) return Response.json(report());
+    assert.equal(url, "/api/desktop/passexam");
+    signals.push(init.signal);
+    switch (signals.length) {
+      case 1: return Response.json({ results: [first] });
+      case 2: return interrupted.promise;
+      case 4: return Response.json({}, { status: 503 });
+      default: return Response.json({ results: [newest, first] });
+    }
+  });
+  const app = application(t, { initialDashboard: true });
+  let tree = await mounted(app);
+  const section = () => app.passExam(app.render());
+  const choose = (href) => {
+    const nav = walk(tree, item => item.type === "a" && item.props.href === href)[0];
+    assert.ok(nav);
+    nav.props.onClick();
+    section();
+    app.flushEffects();
+  };
+  app.passExam(tree); app.flushEffects();
+  await settle();
+  assert.match(text(section()), /refreshes every 30 seconds.*latest 30 results/);
+  assert.match(text(section()), /Earlier reference answer/);
+  t.mock.timers.tick(29_999);
+  assert.equal(signals.length, 1);
+  t.mock.timers.tick(1);
+  assert.equal(signals.length, 2);
+  const refresh = button(section(), "Refresh results");
+  assert.equal(refresh.props.disabled, true);
+  refresh.props.onClick();
+  t.mock.timers.tick(60_000);
+  assert.equal(signals.length, 2);
+  assert.match(text(section()), /Earlier reference answer/);
+
+  b.visibility("hidden");
+  assert.equal(signals[1].aborted, true);
+  t.mock.timers.tick(60_000);
+  assert.equal(signals.length, 2);
+  b.visibility("visible");
+  assert.equal(signals.length, 2);
+  interrupted.resolve(Response.json({ results: [] }));
+  await settle();
+  assert.equal(signals.length, 3);
+  assert.match(text(section()), /New reference answer/);
+  const details = walk(section(), item => item.type === "details").map(item => [item.key, item.props.open]);
+  assert.deepEqual(details, [["newest", false], ["first", true]]);
+
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.equal(signals.length, 4);
+  assert.match(text(section()), /Could not refresh. The last results are still shown/);
+  assert.match(text(section()), /New reference answer/);
+
+  tree = app.render();
+  choose("#billing");
+  t.mock.timers.tick(90_000);
+  assert.equal(signals.length, 4);
+  choose("#passexam");
+  await settle();
+  assert.equal(signals.length, 5);
+  assert.doesNotMatch(text(section()), /Could not refresh/);
+  window.location.hash = "";
+  b.dispatch("hashchange");
+  section(); app.flushEffects();
+  t.mock.timers.tick(90_000);
+  assert.equal(signals.length, 5);
+  choose("#passexam");
+  await settle();
+  assert.equal(signals.length, 6);
+  app.cleanup();
+  t.mock.timers.tick(90_000);
+  assert.equal(signals.length, 6);
+});
+
+test("PassExam clears results and cancels polling when the account session expires", async t => {
+  const b = browser(t, { pathname: "/dashboard", hash: "#passexam" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.startsWith("/api/account/usage")) return Response.json(report());
+    assert.equal(url, "/api/desktop/passexam");
+    if (++reads > 1) return Response.json({}, { status: 401 });
+    return Response.json({ results: [{ id: "private", createdAt: "2026-11-28T11:00:00Z",
+      questionMarkdown: "Private practice question", answerMarkdown: "Private answer" }] });
+  });
+  const app = application(t, { initialDashboard: true });
+  const tree = await mounted(app);
+  app.passExam(tree); app.flushEffects();
+  await settle();
+  assert.match(text(app.passExam(app.render())), /Private practice question/);
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.deepEqual(b.replaced, ["/?login=1"]);
+  assert.doesNotMatch(text(app.passExam(app.render())), /Private practice question/);
+  t.mock.timers.tick(90_000);
   assert.equal(reads, 2);
 });
 

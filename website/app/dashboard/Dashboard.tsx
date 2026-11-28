@@ -106,13 +106,13 @@ export function Dashboard(props: DashboardProps) {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
   const [section, setSection] = useState("dashboard-overview");
-  const [passExamOpened, setPassExamOpened] = useState(false);
   const [metric, setMetric] = useState<ChartMetric>("recordedRequests");
   const generation = useRef(0);
   const pageAbort = useRef<AbortController | null>(null);
   const callbacks = useRef(props);
   const requestKey = `${days}:${refresh}:${props.refreshRevision ?? 0}`;
   const data = usage?.key === requestKey ? usage.data : null;
+  const passExamAccountId = logoutBusy ? undefined : usage?.data?.user.id;
   const error = usage?.key === requestKey && usage.error;
   const loading = !data && !error;
   const pageBusy = page?.key === requestKey && page.busy;
@@ -126,7 +126,11 @@ export function Dashboard(props: DashboardProps) {
       try {
         const response = await fetch(`/api/account/usage?days=${days}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
         if (current !== generation.current || controller.signal.aborted) return;
-        if (response.status === 401) { callbacks.current.onUnauthorized(); return; }
+        if (response.status === 401) {
+          setUsage({ key: requestKey, data: null, error: true });
+          callbacks.current.onUnauthorized();
+          return;
+        }
         if (!response.ok) throw new Error("Usage unavailable");
         const value: unknown = await response.json();
         if (current !== generation.current || controller.signal.aborted) return;
@@ -141,12 +145,12 @@ export function Dashboard(props: DashboardProps) {
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [loading, logoutBusy]);
-  const selectSection = useCallback((id: string) => {
-    setSection(id);
-    if (id === "passexam") setPassExamOpened(true);
-  }, []);
+  const selectSection = useCallback((id: string) => setSection(id), []);
   useEffect(() => {
-    const hashChanged = () => { const hash = window.location.hash.slice(1); if (["dashboard-overview", "usage", "passexam", "billing", "downloads"].includes(hash)) selectSection(hash); };
+    const hashChanged = () => {
+      const hash = window.location.hash.slice(1);
+      selectSection(["usage", "passexam", "billing", "downloads"].includes(hash) ? hash : "dashboard-overview");
+    };
     hashChanged(); window.addEventListener("hashchange", hashChanged);
     return () => window.removeEventListener("hashchange", hashChanged);
   }, [selectSection]);
@@ -213,10 +217,10 @@ export function Dashboard(props: DashboardProps) {
         </>}
       </div>
       <PassExamResults
-        key={logoutBusy ? "signing-out" : data?.user.id}
+        key={logoutBusy ? "signing-out" : passExamAccountId}
         locale={locale}
-        accountId={logoutBusy ? undefined : data?.user.id}
-        active={passExamOpened && !logoutBusy}
+        accountId={passExamAccountId}
+        active={section === "passexam" && !logoutBusy}
         accountLoading={loading}
         onOpen={() => selectSection("passexam")}
         onRetryAccount={() => setRefresh(value => value + 1)}

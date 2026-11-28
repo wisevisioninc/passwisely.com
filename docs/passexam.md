@@ -23,7 +23,7 @@ PASSEXAM_API_URL=https://passexam.example.com/api npm run passexam:build
 
 ## 独立部署 PassExam 服务端
 
-为 PassExam 使用独立的 HTTPS 域名、部署目录、Worker 实例及 Supabase 项目。在新的 Supabase 项目按文件名顺序应用 [数据库迁移](../website/supabase/migrations/)，注册密码找回跳转地址 `https://<PassExam 域名>/?reset=password`。
+为 PassExam 使用独立的 HTTPS 域名、部署目录、Worker 实例及 Supabase 项目。在新的 PassExam Supabase 项目按文件名顺序应用 [数据库迁移](../website/supabase/migrations/)，然后应用 [PassExam Data API 授权](../website/supabase/passexam/0014_service_role_data_api_grants.sql)，注册密码找回跳转地址 `https://<PassExam 域名>/?reset=password`。
 
 在 PassExam 部署目录的 `website` 下准备私有的 `.env.passexam` 文件。运行时读取这些绑定：
 

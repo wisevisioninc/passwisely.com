@@ -79,16 +79,23 @@ async function request<T>(
 ): Promise<T> {
   const config = getSupabaseConfig();
   const apiKey = options.admin ? config.secretKey : config.publishableKey;
+  const isPassExam = getSiteProduct() === "passexam";
   const headers = new Headers(init.headers);
   headers.set("apikey", apiKey);
-  headers.set("authorization", `Bearer ${options.accessToken || apiKey}`);
+  if (options.accessToken) {
+    headers.set("authorization", `Bearer ${options.accessToken}`);
+  } else if (isPassExam && /^sb_(?:publishable|secret)_/.test(apiKey)) {
+    headers.delete("authorization");
+  } else {
+    headers.set("authorization", `Bearer ${apiKey}`);
+  }
   headers.set("accept", "application/json");
   if (init.body) headers.set("content-type", "application/json");
 
   const response = await fetch(`${config.url}${path}`, {
     ...init,
     headers,
-    ...(getSiteProduct() === "passexam" ? { redirect: "error" as const } : {}),
+    ...(isPassExam ? { redirect: "error" as const } : {}),
   });
   const text = await response.text();
   const payload = text ? (JSON.parse(text) as unknown) : null;

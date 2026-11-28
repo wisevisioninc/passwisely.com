@@ -97,6 +97,56 @@ test("PassExam Supabase traffic goes only to its configured HTTPS project with n
   ]);
 });
 
+test("PassExam sends current Supabase keys via apikey and reserves bearer for the user session", async t => {
+  const publishable = "sb_publishable_fixture_exam";
+  const secret = "sb_secret_fixture_exam";
+  const { signInWithPassword, getAuthUser, adminRest } = application({
+    ...exam, PASSEXAM_SUPABASE_PUBLISHABLE_KEY: publishable, PASSEXAM_SUPABASE_SECRET_KEY: secret,
+  })(source("lib/supabase.ts"));
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, { headers }) => {
+    calls.push([new URL(url).pathname, headers.get("apikey"), headers.get("authorization")]);
+    return Response.json({});
+  });
+
+  await signInWithPassword("same@example.test", "fixture-password");
+  await getAuthUser("exam.user.jwt");
+  await adminRest("profiles");
+  assert.deepEqual(calls, [
+    ["/auth/v1/token", publishable, null],
+    ["/auth/v1/user", publishable, "Bearer exam.user.jwt"],
+    ["/rest/v1/profiles", secret, null],
+  ]);
+});
+
+test("Supabase bearer headers remain compatible with PassExam legacy keys and PassWisely", async t => {
+  const passExamLegacy = application({
+    SITE_PRODUCT: "passexam",
+    PASSEXAM_SUPABASE_URL: exam.PASSEXAM_SUPABASE_URL,
+    PASSEXAM_SUPABASE_ANON_KEY: "exam.legacy.anon",
+    PASSEXAM_SUPABASE_SERVICE_ROLE_KEY: "exam.legacy.service",
+  })(source("lib/supabase.ts"));
+  const passWisely = application({
+    ...wise, SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_wise", SUPABASE_SECRET_KEY: "sb_secret_fixture_wise",
+  })(source("lib/supabase.ts"));
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (_url, { headers }) => {
+    calls.push([headers.get("apikey"), headers.get("authorization")]);
+    return Response.json({});
+  });
+
+  await passExamLegacy.signInWithPassword("same@example.test", "fixture-password");
+  await passExamLegacy.adminRest("profiles");
+  await passWisely.signInWithPassword("same@example.test", "fixture-password");
+  await passWisely.adminRest("profiles");
+  assert.deepEqual(calls, [
+    ["exam.legacy.anon", "Bearer exam.legacy.anon"],
+    ["exam.legacy.service", "Bearer exam.legacy.service"],
+    ["sb_publishable_fixture_wise", "Bearer sb_publishable_fixture_wise"],
+    ["sb_secret_fixture_wise", "Bearer sb_secret_fixture_wise"],
+  ]);
+});
+
 test("PassExam cookies cannot become PassWisely sessions or be cleared by PassWisely sign-out", async () => {
   const jar = new Map();
   const reads = [];

@@ -56,6 +56,8 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
   const load = createProductionTsLoader({ mocks: { react: hooks, "./download-artifacts.json": artifactManifest } });
   const { PassWiselySite } = load(fileURLToPath(new URL("app/PassWiselySite.tsx", website)));
   const { Dashboard } = load(fileURLToPath(new URL("app/dashboard/Dashboard.tsx", website)));
+  const { PassExamResults } = load(fileURLToPath(new URL("app/dashboard/PassExamResults.tsx", website)));
+  let passExamFrame;
   function render(Component, props, key) {
     frame = frames.get(key) || { index: 0, slots: [] }; frame.index = 0; frames.set(key, frame);
     try { return Component(props); } finally { frame = undefined; }
@@ -65,6 +67,17 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
     artifacts: load(fileURLToPath(new URL("lib/downloads.ts", website))).DOWNLOAD_ARTIFACTS,
     render() { const root = views.unwrap(render(PassWiselySite, siteProps, "site")); const dashboard = walk(root, e => e.type === Dashboard)[0]; return dashboard ? [root, render(Dashboard, dashboard.props, "dashboard")] : root; },
     dashboard(props) { return render(Dashboard, props, "standalone-dashboard"); },
+    passExam(tree) {
+      const result = walk(tree, e => e.type === PassExamResults)[0];
+      assert.ok(result, "Missing PassExam results section");
+      const current = `passexam-${result.key}`;
+      if (passExamFrame && passExamFrame !== current) {
+        for (const slot of frames.get(passExamFrame).slots) slot?.cleanup?.();
+        frames.delete(passExamFrame);
+      }
+      passExamFrame = current;
+      return render(PassExamResults, result.props, current);
+    },
     page() { return load(fileURLToPath(new URL("app/dashboard/page.tsx", website))); },
     flushEffects() { const batch = effects.splice(0); for (const effect of batch) effect(); },
     cleanup() { for (const owner of frames.values()) for (const effect of owner.slots) effect?.cleanup?.(); },
@@ -135,6 +148,83 @@ test("Dashboard page is a public noindex shell; it fetches one combined authenti
   assert.equal(walk(boundary, e => e.type?.name === "Dashboard").length, 1);
   const callbacks = element(tree, "Dashboard").props; tree = app.render(); app.flushEffects(); await settle();
   assert.equal(element(tree, "Dashboard").props.onUser, callbacks.onUser); assert.equal(element(tree, "Dashboard").props.onUnauthorized, callbacks.onUnauthorized); assert.equal(calls.length, 1);
+});
+
+test("PassExam section reads same-account results only after Dashboard authentication, then clears on sign-out", async t => {
+  const b = browser(t, { hash: "#passexam", pathname: "/dashboard" });
+  const authentication = deferred();
+  const capture = deferred();
+  const result = { id: "question-a", createdAt: "2026-11-28T11:00:00Z",
+    questionMarkdown: "# Variables\n    x = 1\n<script>example</script>", answerMarkdown: "The value is **1**." };
+  let resultSignal;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.startsWith("/api/account/usage")) return authentication.promise;
+    if (url === "/api/auth/logout") return Response.json({ success: true });
+    assert.equal(url, "/api/desktop/passexam");
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.cache, "no-store");
+    resultSignal = init.signal;
+    return capture.promise;
+  });
+  const app = application(t, { initialDashboard: true });
+  await app.ready();
+  let tree = app.render();
+  assert.equal(app.passExam(tree).props.id, "passexam");
+  app.flushEffects();
+  await settle();
+  assert.match(text(app.passExam(app.render())), /Loading practice results/);
+  app.flushEffects();
+  assert.equal(resultSignal, undefined);
+
+  authentication.resolve(Response.json(report()));
+  await settle();
+  tree = app.render();
+  const nav = walk(tree, item => item.type === "a" && item.props.href === "#passexam")[0];
+  assert.equal(nav.props["aria-current"], "location");
+  app.passExam(tree); app.flushEffects();
+  assert.ok(resultSignal && !resultSignal.aborted);
+  capture.resolve(Response.json({ results: [result] }));
+  await settle();
+  let section = app.passExam(app.render());
+  const blocks = walk(section, item => item.type === "pre").map(item => item.props.children);
+  assert.deepEqual(blocks, [result.questionMarkdown, result.answerMarkdown]);
+  assert.equal(walk(section, item => item.type === "script" || item.props?.dangerouslySetInnerHTML).length, 0);
+
+  button(app.render(), "Sign out").props.onClick();
+  section = app.passExam(app.render());
+  assert.ok(resultSignal.aborted);
+  assert.doesNotMatch(text(section), /Variables/);
+  await settle();
+  assert.deepEqual(b.replaced, ["/"]);
+});
+
+test("PassExam refresh distinguishes a temporary error from an empty account", async t => {
+  browser(t, { pathname: "/dashboard" });
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.startsWith("/api/account/usage")) return Response.json(report());
+    assert.equal(url, "/api/desktop/passexam");
+    return ++reads === 1 ? Response.json({}, { status: 503 }) : Response.json({ results: [] });
+  });
+  const app = application(t, { initialDashboard: true });
+  let tree = await mounted(app);
+  app.passExam(tree);
+  app.flushEffects();
+  assert.equal(reads, 0);
+  const nav = walk(tree, item => item.type === "a" && item.props.href === "#passexam")[0];
+  assert.match(text(nav), /PassExam questions/);
+  nav.props.onClick();
+  app.passExam(app.render()); app.flushEffects();
+  await settle();
+  let section = app.passExam(app.render());
+  assert.match(text(section), /practice results could not be loaded/);
+  button(section, "Retry").props.onClick();
+  app.passExam(app.render()); app.flushEffects();
+  await settle();
+  section = app.passExam(app.render());
+  assert.match(text(section), /No practice results yet/);
+  assert.doesNotMatch(text(section), /could not be loaded/);
+  assert.equal(reads, 2);
 });
 
 for (const status of [401, 503]) test(`Dashboard ${status} distinguishes an expired session from unknown usage`, async t => {

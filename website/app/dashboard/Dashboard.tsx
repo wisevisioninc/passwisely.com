@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { AccountUser } from "@/lib/auth";
 import type { AccountUsageReport } from "../../../shared/account-usage";
 import { CREDIT_PACKS, type CreditPackId } from "../../lib/payments/catalog";
 import { DOWNLOAD_ARTIFACTS, type DownloadPlatform } from "../../lib/downloads";
+import { PassExamResults } from "./PassExamResults";
 
 export interface DashboardProps {
   locale: "zh" | "en";
@@ -20,12 +21,13 @@ export interface DashboardProps {
 type UsageResponse = AccountUsageReport & { user: AccountUser };
 type UsageState = { key: string; data: UsageResponse; error: false } | { key: string; data: null; error: true };
 type ChartMetric = "recordedRequests" | "totalTokens" | "netCreditsUsed";
-type IconName = "grid" | "chart" | "wallet" | "download" | "arrow" | "logout" | "refresh" | "clock" | "check" | "token" | "external" | "apple" | "windows";
+type IconName = "grid" | "chart" | "book" | "wallet" | "download" | "arrow" | "logout" | "refresh" | "clock" | "check" | "token" | "external" | "apple" | "windows";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
     grid: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
     chart: <><path d="M4 4v16h17M8 14l4-5 4 3 5-7"/></>,
+    book: <path d="M4 5h5a3 3 0 0 1 3 3v12a3 3 0 0 0-3-3H4Zm16 0h-5a3 3 0 0 0-3 3v12a3 3 0 0 1 3-3h5Z"/>,
     wallet: <><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M17 10h4v5h-4a2.5 2.5 0 0 1 0-5ZM5 5V4a1 1 0 0 1 1-1h12"/></>,
     download: <><path d="M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></>,
     arrow: <path d="M4 12h16m-6-6 6 6-6 6"/>,
@@ -104,6 +106,7 @@ export function Dashboard(props: DashboardProps) {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
   const [section, setSection] = useState("dashboard-overview");
+  const [passExamOpened, setPassExamOpened] = useState(false);
   const [metric, setMetric] = useState<ChartMetric>("recordedRequests");
   const generation = useRef(0);
   const pageAbort = useRef<AbortController | null>(null);
@@ -138,11 +141,15 @@ export function Dashboard(props: DashboardProps) {
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [loading, logoutBusy]);
+  const selectSection = useCallback((id: string) => {
+    setSection(id);
+    if (id === "passexam") setPassExamOpened(true);
+  }, []);
   useEffect(() => {
-    const hashChanged = () => { const hash = window.location.hash.slice(1); if (["dashboard-overview", "usage", "billing", "downloads"].includes(hash)) setSection(hash); };
+    const hashChanged = () => { const hash = window.location.hash.slice(1); if (["dashboard-overview", "usage", "passexam", "billing", "downloads"].includes(hash)) selectSection(hash); };
     hashChanged(); window.addEventListener("hashchange", hashChanged);
     return () => window.removeEventListener("hashchange", hashChanged);
-  }, []);
+  }, [selectSection]);
   const format = useMemo(() => new Intl.NumberFormat(zh ? "zh-CN" : "en-US"), [zh]);
   const dateTime = (value: string) => new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
   async function nextPage() {
@@ -176,6 +183,7 @@ export function Dashboard(props: DashboardProps) {
   const nav: Array<{ id: string; icon: IconName; label: string }> = [
     { id: "dashboard-overview", icon: "grid", label: zh ? "概览" : "Overview" },
     { id: "usage", icon: "chart", label: zh ? "使用量" : "Usage" },
+    { id: "passexam", icon: "book", label: zh ? "PassExam 题目" : "PassExam questions" },
     { id: "billing", icon: "wallet", label: zh ? "积分与套餐" : "Credits & plans" },
     { id: "downloads", icon: "download", label: zh ? "下载应用" : "Downloads" },
   ];
@@ -184,7 +192,7 @@ export function Dashboard(props: DashboardProps) {
     <aside className="pd-sidebar" aria-label={zh ? "工作台导航" : "Workspace navigation"}>
       <Link className="pd-brand" href="/"><img src="/passwisely-logo.png" alt="" width="38" height="38"/><span>PassWisely<small>YOUR PREPARATION SPACE</small></span></Link>
       <span className="pd-nav-label">WORKSPACE</span>
-      <nav>{nav.map(item => <a href={`#${item.id}`} key={item.id} aria-current={section === item.id ? "location" : undefined} onClick={() => setSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}</a>)}</nav>
+      <nav>{nav.map(item => <a href={`#${item.id}`} key={item.id} aria-current={section === item.id ? "location" : undefined} onClick={() => selectSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}</a>)}</nav>
       <div className="pd-sidebar-bottom"><Link href="/" className="pd-home-link">{zh ? "回到官网" : "Back to website"}<Icon name="external" size={14}/></Link><button className="pd-account" aria-label={zh ? "我的账户与安全" : "My account and security"} onClick={onAccount} disabled={logoutBusy} type="button"><span className="pd-avatar">{data ? data.user.email.slice(0, 1).toUpperCase() : "P"}</span><span><strong>{zh ? "我的账户" : "My account"}</strong><small>{data ? data.user.email : zh ? "账户与安全" : "Account & security"}</small></span><Icon name="arrow" size={15}/></button><button className="pd-logout" onClick={() => void logout()} disabled={logoutBusy} type="button"><Icon name="logout" size={16}/>{logoutBusy ? zh ? "正在退出…" : "Signing out…" : zh ? "退出登录" : "Sign out"}</button>{logoutError && <p className="pd-sidebar-error" role="alert">{zh ? "退出失败，请重试。" : "Could not sign out. Please retry."}</p>}</div>
     </aside>
     <main className="pd-main" id="dashboard-main">
@@ -204,6 +212,16 @@ export function Dashboard(props: DashboardProps) {
           <details className="pd-coverage"><summary><span className="pd-info-mark">i</span>{zh ? "这些数字包含什么？" : "What do these numbers include?"}<span>+</span></summary><div><p>{zh ? "请求数来自已记录的 AI 使用事件，并非每次点击或所有请求尝试。Tokens 仅包含服务商已上报的用量；未上报的用量无法从这里推断。" : "Requests count recorded AI usage events, not every click or attempted request. Tokens only include usage reported by providers; unreported usage cannot be inferred here."}</p><p>{zh ? "净消耗积分按积分账本的扣除减退回计算。明细中的“事件记录积分”是事件元数据，不能与实际账单划等号。客户端直连自有 Key 的请求（BYOK）可能未进入此统计。" : "Net credits use ledger debits minus refunds. Recorded credits on individual events are metadata, not a billing statement. Requests sent directly using your own key (BYOK) may not appear here."}</p><p>{zh ? "当前尚未统计音频时长、ASR 分钟数或识别准确率；这些项目没有被计为零。" : "Audio duration, ASR minutes, and recognition accuracy are not currently measured. These are unavailable, not zero."}</p></div></details>
         </>}
       </div>
+      <PassExamResults
+        key={logoutBusy ? "signing-out" : data?.user.id}
+        locale={locale}
+        accountId={logoutBusy ? undefined : data?.user.id}
+        active={passExamOpened && !logoutBusy}
+        accountLoading={loading}
+        onOpen={() => selectSection("passexam")}
+        onRetryAccount={() => setRefresh(value => value + 1)}
+        onUnauthorized={props.onUnauthorized}
+      />
       <section className="pd-billing-section" id="billing" aria-labelledby="pd-billing-title"><div className="pd-section-heading"><div><span className="pd-eyebrow">KEEP YOUR MOMENTUM</span><h2 id="pd-billing-title">{zh ? "按需补充，继续准备。" : "Keep your preparation moving."}</h2></div><span>{zh ? "手动续购 · 无自动扣款" : "Manual renewal · no automatic charges"}</span></div><div className="pd-plans">{(Object.entries(CREDIT_PACKS) as Array<[CreditPackId, typeof CREDIT_PACKS[CreditPackId]]>).map(([id, pack], index) => <article className={`pd-plan${index === 0 ? " pd-plan-featured" : ""}`} key={id}><div className="pd-plan-title"><h3>{zh ? pack.name : pack.nameEn}</h3><span>{format.format(pack.credits)} {zh ? "积分" : "credits"}</span></div><p>{index === 0 ? zh ? "为完整的求职周期留出空间" : "Room for your next interview cycle" : zh ? "为更高频的准备，从容加码" : "More room for a focused preparation routine"}</p><div className="pd-plan-bottom"><strong><small>¥</small>{format.format(pack.amountFen / 100)}<span>{zh ? "/月" : "/month"}</span></strong><button type="button" className={`pd-button ${index === 0 ? "pd-button-gold" : "pd-button-outline"}`} disabled={logoutBusy} onClick={() => onBuy(id)}>{zh ? "购买积分" : "Buy credits"}<Icon name="arrow" size={16}/></button></div><div className="pd-plan-validity"><Icon name="check" size={14}/>{zh ? `每次到账后 ${pack.validityDays} 天到期，独立计算` : `Each purchase expires ${pack.validityDays} days after delivery`}</div></article>)}</div><p className="pd-billing-note">{zh ? "“无限制包”包含 1,000 积分，仍按实际使用扣除。续购不会延长已有积分的有效期；原永久积分保持有效。" : "The Unlimited plan includes 1,000 credits and remains credit based. Repurchasing does not extend existing grants. Permanent credits keep their original validity."}</p></section>
       <section className="pd-download-section" id="downloads" aria-labelledby="pd-download-title">
         <div className="pd-section-heading"><div><span className="pd-eyebrow">YOUR DESKTOP, READY</span><h2 id="pd-download-title">{zh ? "让工具，就位。" : "Put your tools within reach."}</h2></div></div>

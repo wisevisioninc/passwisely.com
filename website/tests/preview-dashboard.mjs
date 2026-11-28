@@ -90,6 +90,16 @@ try {
         catch { return json(response, 400, { error: "Invalid preview cursor." }); }
       }
       if (request.method === "GET" && url.pathname === "/api/account") return scenario === "unauthorized" ? json(response, 401, { error: "Synthetic signed-out scenario." }) : json(response, 200, fixtureAccount(scenario));
+      if (request.method === "GET" && url.pathname === "/api/desktop/passexam") {
+        if (scenario === "unauthorized") return json(response, 401, { error: "Synthetic signed-out scenario." });
+        if (scenario === "error") return json(response, 503, { error: "Synthetic PassExam service failure." });
+        return json(response, 200, { results: scenario === "empty" ? [] : [{
+          id: "synthetic-practice-question",
+          questionMarkdown: "## 字符统计\n\n计算字符串中每个字符出现的次数。\n\n- 输入：`aba`\n- 输出：`{a: 2, b: 1}`",
+          answerMarkdown: "遍历字符串，用哈希表累加每个字符的次数。\n\n```python\nfrom collections import Counter\n\nresult = Counter('aba')\n```",
+          createdAt: "2026-11-28T09:00:00.000Z",
+        }] });
+      }
       if (request.method === "POST" && url.pathname === "/api/auth/logout") return json(response, 200, { ok: true }, { "set-cookie": scenarioCookie("unauthorized") });
       if (request.method === "POST" && ["/api/auth/login", "/api/auth/register"].includes(url.pathname)) return json(response, 200, { user: fixtureUser() }, { "set-cookie": scenarioCookie("success") });
       if (request.method === "POST" && ["/api/auth/change-password", "/api/auth/reset-password", "/api/auth/forgot-password"].includes(url.pathname)) return json(response, 200, { ok: true, message: "Synthetic preview only. No account changed." });

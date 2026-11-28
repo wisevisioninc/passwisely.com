@@ -6,6 +6,7 @@ import { createProductionTsLoader } from "../../desktop-api/tests/helpers/produc
 
 const servicePath = fileURLToPath(new URL("../lib/passexam.ts", import.meta.url));
 const routePath = fileURLToPath(new URL("../app/api/desktop/passexam/route.ts", import.meta.url));
+const authPath = fileURLToPath(new URL("../lib/auth.ts", import.meta.url));
 const endpoint = "https://passexam.test/api/desktop/passexam";
 const screenshot = (number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, number);
 const question = "## 原题\n\n请计算  2 + 2。\n\n- 保留两位小数。";
@@ -226,4 +227,57 @@ test("requires authentication and bounds raw bodies without relying on Content-L
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(cancelled, true);
   assert.deepEqual(calls, []);
+});
+
+test("the PassExam history route uses the same account for web cookies and desktop sessions", async () => {
+  const cookieJar = new Map();
+  const desktopSessions = new Map();
+  const users = new Map([["alice-access", "alice"], ["bob-access", "bob"]]);
+  const auth = createProductionTsLoader({ mocks: {
+    "next/headers": { cookies: async () => ({
+      get: name => cookieJar.has(name) ? { value: cookieJar.get(name) } : undefined,
+      set: (name, value) => cookieJar.set(name, value),
+    }) },
+    "@/lib/supabase": {
+      async getAuthUser(token) {
+        const id = users.get(token);
+        if (!id) throw new Error("Invalid fixture session.");
+        return { id };
+      },
+      async getProfile(id) {
+        return { id, email: `${id}@example.invalid`, locale: "zh", credits: 20 };
+      },
+      async adminRest(resource, options) {
+        if (resource === "desktop_sessions" && options?.method === "POST") {
+          const row = JSON.parse(options.body);
+          desktopSessions.set(row.token_hash, row.user_id);
+          return;
+        }
+        assert.equal(resource.split("?")[0], "desktop_sessions");
+        const tokenHash = new URLSearchParams(resource.split("?")[1]).get("token_hash")?.slice(3);
+        return desktopSessions.has(tokenHash) ? [{ user_id: desktopSessions.get(tokenHash) }] : [];
+      },
+      async refreshSession() { throw new Error("No fixture refresh session."); },
+    },
+  } })(authPath);
+  const aliceResult = { id: "alice-question", questionMarkdown: question, answerMarkdown, createdAt: "2026-11-28T00:00:00Z" };
+  const { GET } = createProductionTsLoader({ mocks: {
+    "@/lib/auth": auth,
+    "@/lib/passexam": createProductionTsLoader()(servicePath),
+    "@/lib/passexam-store": { passExamStore: { listResults: async userId => userId === "alice" ? [aliceResult] : [] } },
+    "../../ai/chat/completions/route": { POST: () => assert.fail("reading history must not call a model") },
+  } })(routePath);
+  const webRequest = () => new Request(`${endpoint}?userId=alice`);
+
+  assert.equal((await GET(webRequest())).status, 401);
+  await auth.createSession({ access_token: "alice-access", refresh_token: "alice-refresh", expires_in: 3600 });
+  const web = await GET(webRequest());
+  assert.equal(web.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await web.json(), { results: [aliceResult] });
+
+  const desktopToken = await auth.createApiSession("alice");
+  assert.deepEqual(await (await GET(request(undefined, { user: desktopToken }))).json(), { results: [aliceResult] });
+
+  await auth.createSession({ access_token: "bob-access", refresh_token: "bob-refresh", expires_in: 3600 });
+  assert.deepEqual(await (await GET(webRequest())).json(), { results: [] });
 });

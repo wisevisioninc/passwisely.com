@@ -4,6 +4,12 @@ PassExam 是独立的 macOS 应用，使用 PassWisely 账号。菜单栏提供�
 
 采集开始后立即截图，后续两次采集至少相隔 60 秒。同一时间只处理一张截图。菜单栏持续显示采集状态。锁屏、休眠、退出、登出、所选显示器断开或手动停止会结束当前采集。
 
+## 账号、支付与题目
+
+在 PassWisely 官网注册或登录后进入控制台，选择「PassExam 题目」查看当前账号最近 30 条题目和参考答案。桌面端登录同一个账号后，生成的结果就会显示在这里。
+
+PassExam 共用 PassWisely 的 Supabase Auth、用户资料、支付订单和积分余额。通过控制台「积分与套餐」购买的积分可用于 PassExam 的识别和答题。题目和答案存放在独立的 `passexam_questions` 表，截图去重记录存放在 `passexam_image_cache` 表，两张表都关联同一个 Supabase 用户 ID。
+
 ## 构建
 
 ```sh

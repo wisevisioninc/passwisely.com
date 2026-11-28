@@ -6,7 +6,7 @@ PassExam 是独立的 macOS 应用，使用 PassWisely 账号。未登录时打�
 
 ## 账号、支付与题目
 
-在 PassWisely 官网注册或登录后进入控制台，选择「PassExam 题目」查看当前账号最近 30 条题目和参考答案。桌面端使用同一账号。保持该面板打开并可见时，控制台约每 30 秒检查一次新结果，也可以手动刷新。
+在 PassWisely 官网注册或登录后进入控制台，选择「PassExam 题目」查看当前账号的题目和参考答案。页面每次读取 30 条，可持续加载更早的题目，直到浏览完整历史。桌面端使用同一账号。保持该面板打开并可见时，控制台约每 30 秒检查一次新结果，也可以手动刷新。
 
 PassExam 共用 PassWisely 的 Supabase Auth、用户资料、支付订单和积分余额。通过控制台「积分与套餐」购买的积分可用于 PassExam 的识别和答题。题目和答案存放在独立的 `passexam_questions` 表，截图去重记录存放在 `passexam_image_cache` 表，两张表都关联同一个 Supabase 用户 ID。
 
@@ -21,9 +21,10 @@ npm run passexam:build
 
 ## PassWisely 服务端
 
-部署该版本前，先在目标 Supabase 数据库应用 [0012_passexam.sql](../website/supabase/migrations/0012_passexam.sql)，并确认默认共享模型支持图片输入。桌面端默认沿用 PassWisely 的 HTTPS API 地址。开发环境可以用 `PASSWISELY_API_URL` 指定测试服务的 API 基地址。
+部署该版本前，先在目标 Supabase 数据库按顺序应用尚未执行的迁移 [0012_passexam.sql](../website/supabase/migrations/0012_passexam.sql) 和 [0013_passexam_history.sql](../website/supabase/migrations/0013_passexam_history.sql)，并确认默认共享模型支持图片输入。桌面端默认沿用 PassWisely 的 HTTPS API 地址。开发环境可以用 `PASSWISELY_API_URL` 指定测试服务的 API 基地址。
 
 - `POST /api/desktop/passexam` 接收不超过 6 MiB 的 PNG 或 JPEG，使用 PassWisely 桌面账号鉴权和现有模型点数规则。
 - 服务端先提取可读题面，以 Markdown 保留段落、列表、公式、表格和代码缩进。截图像素、字体和图片位置无法通过 Markdown 原样复刻。题目关键内容缺失或无法辨认时跳过。
 - 服务端按账号缓存相同截图的哈希，并在识别后按规范化题面去重。不同截图识别为同一道题时复用答案。新题的识别和答题各调用一次模型。
-- `GET /api/desktop/passexam` 返回同一账号最近 30 条结果。服务器保留每个账号最近 300 条完整题面和答案。截图用于模型处理，PassExam 的数据库仅保存题面、答案和哈希。
+- `GET /api/account/passexam` 支持按游标翻阅当前账号的完整历史。迁移 0013 取消了 300 条自动裁剪限制，保留迁移时仍存在的记录及后续结果。此前裁剪掉的结果需要从备份恢复。
+- `GET /api/desktop/passexam` 返回桌面端最近 30 条结果。截图用于模型处理，PassExam 的数据库仅保存题面、答案和哈希。

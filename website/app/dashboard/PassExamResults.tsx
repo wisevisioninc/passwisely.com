@@ -12,11 +12,22 @@ interface Props {
 }
 
 const REFRESH_INTERVAL_MS = 30_000;
+const PAGE_SIZE = 30;
+
+interface ResultsPage {
+  results: PassExamResult[];
+  nextCursor: string | null;
+}
+
+interface ResultsHistory extends ResultsPage {
+  coveredCount: number;
+}
 
 interface LoadState {
-  results?: PassExamResult[];
+  history?: ResultsHistory;
   firstOpenId?: string;
-  error?: boolean;
+  refreshError?: boolean;
+  earlierError?: boolean;
 }
 
 function isResult(value: unknown): value is PassExamResult {
@@ -32,22 +43,53 @@ function questionTitle(markdown: string, fallback: string): string {
     ?.replace(/^#{1,6}\s+/, "").trim().slice(0, 160) || fallback;
 }
 
+function mergeHistory(previous: ResultsHistory | undefined, page: ResultsPage, earlier: boolean): ResultsHistory {
+  const known = previous?.results ?? [];
+  const covered = known.slice(0, previous?.coveredCount ?? 0);
+  const results: PassExamResult[] = [];
+  const seen = new Set<string>();
+
+  function append(rows: PassExamResult[]) {
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      results.push(row);
+    }
+  }
+
+  let nextCursor = page.nextCursor;
+  if (earlier) append(covered);
+  append(page.results);
+  if (!earlier && previous && nextCursor !== null && covered.some(row => seen.has(row.id))) {
+    append(covered);
+    nextCursor = previous.nextCursor;
+  }
+  // Keep previously shown rows after a gap. The cursor still points to the
+  // boundary of the verified contiguous history, so earlier reads fill the gap.
+  const coveredCount = results.length;
+  if (nextCursor !== null) append(known);
+  return { results, nextCursor, coveredCount };
+}
+
 export function PassExamResults({
   locale, accountId, active, accountLoading, onOpen, onRetryAccount, onUnauthorized,
 }: Props) {
   const zh = locale === "zh";
   const [state, setState] = useState<LoadState>({});
-  const [refreshing, setRefreshing] = useState(false);
-  const refresh = useRef<(() => void) | null>(null);
-  const results = accountId ? state.results : undefined;
-  const loading = active && !results && (accountLoading || Boolean(accountId && (refreshing || !state.error)));
-  const failed = active && !loading && !refreshing && (!accountId || state.error);
+  const [pendingRead, setPendingRead] = useState<"latest" | "earlier" | null>(null);
+  const read = useRef<((cursor?: string) => void) | null>(null);
+  const history = accountId ? state.history : undefined;
+  const results = history?.results;
+  const nextCursor = history?.nextCursor;
+  const loading = active && !results && (accountLoading || Boolean(accountId && (pendingRead || !state.refreshError)));
+  const failed = active && !loading && !pendingRead && (!accountId || state.refreshError);
 
   useEffect(() => {
     if (!active || !accountId || accountLoading) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let lastRequest: AbortController | undefined;
     let pending = false;
+    let refreshDue = false;
     let stopped = false;
     let expired = false;
 
@@ -56,15 +98,26 @@ export function PassExamResults({
       clearTimeout(timer);
       timer = undefined;
     }
-    async function load() {
+    function scheduleRefresh() {
+      timer = setTimeout(() => {
+        if (pending) refreshDue = true;
+        else void load();
+      }, REFRESH_INTERVAL_MS);
+    }
+    async function load(cursor?: string) {
       if (!canRefresh() || pending) return;
-      clearTimer();
+      const earlier = cursor !== undefined;
+      if (!earlier) {
+        clearTimer();
+        refreshDue = false;
+      }
       lastRequest = new AbortController();
       const { signal } = lastRequest;
       pending = true;
-      setRefreshing(true);
+      setPendingRead(earlier ? "earlier" : "latest");
       try {
-        const response = await fetch("/api/desktop/passexam", {
+        const url = "/api/account/passexam" + (earlier ? `?cursor=${encodeURIComponent(cursor)}` : "");
+        const response = await fetch(url, {
           credentials: "same-origin",
           cache: "no-store",
           signal,
@@ -77,24 +130,31 @@ export function PassExamResults({
           return;
         }
         if (!response.ok) throw new Error("PassExam results unavailable");
-        const payload = await response.json() as { results?: unknown } | null;
-        if (!Array.isArray(payload?.results) || payload.results.length > 30 ||
-          !payload.results.every(isResult)) throw new Error("Invalid PassExam response");
+        const payload = await response.json() as ResultsPage | null;
+        if (!Array.isArray(payload?.results) || payload.results.length > PAGE_SIZE ||
+          !payload.results.every(isResult) || (payload.nextCursor !== null &&
+            (typeof payload.nextCursor !== "string" || !payload.nextCursor || !payload.results.length || payload.nextCursor === cursor))) {
+          throw new Error("Invalid PassExam response");
+        }
         if (signal.aborted) return;
-        const nextResults = payload.results;
-        setState(previous => ({
-          results: nextResults,
-          firstOpenId: previous.firstOpenId ?? nextResults[0]?.id,
-        }));
+        setState(previous => {
+          const updated = mergeHistory(previous.history, payload, earlier);
+          return {
+            history: updated,
+            firstOpenId: previous.firstOpenId ?? updated.results[0]?.id,
+            refreshError: earlier && previous.refreshError,
+            earlierError: !earlier && updated.nextCursor === previous.history?.nextCursor && previous.earlierError,
+          };
+        });
       } catch {
-        if (!signal.aborted) setState(previous => ({ ...previous, error: true }));
+        if (!signal.aborted) setState(previous => ({ ...previous, [earlier ? "earlierError" : "refreshError"]: true }));
       } finally {
         pending = false;
-        if (!stopped) setRefreshing(false);
+        if (!stopped) setPendingRead(null);
         if (canRefresh()) {
           // A quick return to the tab may precede completion of an aborted read.
-          if (signal.aborted) void load();
-          else timer = setTimeout(() => void load(), REFRESH_INTERVAL_MS);
+          if (signal.aborted || refreshDue) void load();
+          else if (!earlier) scheduleRefresh();
         }
       }
     }
@@ -107,12 +167,12 @@ export function PassExamResults({
       }
     }
 
-    refresh.current = () => void load();
+    read.current = cursor => void load(cursor);
     document.addEventListener("visibilitychange", onVisibilityChange);
     void load();
     return () => {
       stopped = true;
-      refresh.current = null;
+      read.current = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       clearTimer();
       lastRequest?.abort();
@@ -128,12 +188,12 @@ export function PassExamResults({
     <div className="pd-card-heading">
       <div>
         <h2 id="pd-passexam-title">{zh ? "PassExam 题目与答案" : "PassExam questions and answers"}</h2>
-        <p>{zh ? "桌面端使用同一账号。此面板可见时每 30 秒刷新，显示最近 30 条结果。" : "Use the same account on desktop. This panel refreshes every 30 seconds while visible and shows your latest 30 results."}{" "}
+        <p>{zh ? "桌面端使用同一账号。此面板可见时每 30 秒刷新，可向下加载全部题目。" : "Use the same account on desktop. This panel refreshes every 30 seconds while visible. Load earlier questions to review your full history."}{" "}
           <a href="#billing">{zh ? "查看积分套餐" : "View credit plans"}</a>
         </p>
       </div>
       {active
-        ? <button className="pd-button pd-button-outline" type="button" onClick={accountId ? () => refresh.current?.() : onRetryAccount} disabled={accountLoading || loading || refreshing}>
+        ? <button className="pd-button pd-button-outline" type="button" onClick={accountId ? () => read.current?.() : onRetryAccount} disabled={accountLoading || loading || Boolean(pendingRead)}>
           {failed ? zh ? "重试" : "Retry" : zh ? "刷新结果" : "Refresh results"}
         </button>
         : <a className="pd-button pd-button-outline" href="#passexam" onClick={onOpen}>
@@ -170,6 +230,19 @@ export function PassExamResults({
             </div>
           </details>)}
         </div>)}
+      {active && results && results.length > 0 && <>
+        {state.earlierError && <p className="pd-inline-error" role="alert">{zh ? "暂时无法加载更早的题目，请重试。" : "Could not load earlier questions. Please retry."}</p>}
+        <div className="pd-pagination">
+          <span role="status">{zh ? `已显示 ${results.length} 条题目` : `${results.length} questions shown`}</span>
+          {nextCursor
+            ? <button type="button" disabled={accountLoading || Boolean(pendingRead)} onClick={() => read.current?.(nextCursor)}>
+              {pendingRead === "earlier"
+                ? zh ? "正在加载…" : "Loading earlier questions…"
+                : zh ? "查看更早题目" : "Load earlier questions"}
+            </button>
+            : <span>{zh ? "已显示全部题目" : "All questions are shown"}</span>}
+        </div>
+      </>}
     </div>
   </section>;
 }

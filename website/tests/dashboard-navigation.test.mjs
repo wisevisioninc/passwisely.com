@@ -20,6 +20,7 @@ function report(days = 30, account = user(), totals = zero) {
   return { user: account, period: { days, timeZone: "UTC", from: new Date(start).toISOString(), to: end.toISOString() }, summary: totals, daily,
     recent: { items: [], nextCursor: null }, coverage: { requests: "recorded_events", tokens: "reported_only", credits: "ledger", audioMinutes: false } };
 }
+const passExamPage = (results, nextCursor = null) => Response.json({ results, nextCursor });
 function walk(tree, predicate, found = []) {
   if (Array.isArray(tree)) { for (const item of tree) walk(item, predicate, found); return found; }
   if (!tree || typeof tree !== "object") return found;
@@ -171,7 +172,7 @@ test("PassExam section reads same-account results only after Dashboard authentic
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (url.startsWith("/api/account/usage")) return authentication.promise;
     if (url === "/api/auth/logout") return Response.json({ success: true });
-    assert.equal(url, "/api/desktop/passexam");
+    assert.equal(url, "/api/account/passexam");
     assert.equal(init.credentials, "same-origin");
     assert.equal(init.cache, "no-store");
     resultSignal = init.signal;
@@ -194,7 +195,7 @@ test("PassExam section reads same-account results only after Dashboard authentic
   assert.equal(nav.props["aria-current"], "location");
   app.passExam(tree); app.flushEffects();
   assert.ok(resultSignal && !resultSignal.aborted);
-  capture.resolve(Response.json({ results: [result] }));
+  capture.resolve(passExamPage([result]));
   await settle();
   let section = app.passExam(app.render());
   const blocks = walk(section, item => item.type === "pre").map(item => item.props.children);
@@ -214,8 +215,8 @@ test("PassExam refresh distinguishes a temporary error from an empty account", a
   let reads = 0;
   t.mock.method(globalThis, "fetch", async url => {
     if (url.startsWith("/api/account/usage")) return Response.json(report());
-    assert.equal(url, "/api/desktop/passexam");
-    return ++reads === 1 ? Response.json({}, { status: 503 }) : Response.json({ results: [] });
+    assert.equal(url, "/api/account/passexam");
+    return ++reads === 1 ? Response.json({}, { status: 503 }) : passExamPage([]);
   });
   const app = application(t, { initialDashboard: true });
   let tree = await mounted(app);
@@ -249,13 +250,13 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   const signals = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     if (url.startsWith("/api/account/usage")) return Response.json(report());
-    assert.equal(url, "/api/desktop/passexam");
+    assert.equal(url, "/api/account/passexam");
     signals.push(init.signal);
     switch (signals.length) {
-      case 1: return Response.json({ results: [first] });
+      case 1: return passExamPage([first]);
       case 2: return interrupted.promise;
       case 4: return Response.json({}, { status: 503 });
-      default: return Response.json({ results: [newest, first] });
+      default: return passExamPage([newest, first]);
     }
   });
   const app = application(t, { initialDashboard: true });
@@ -270,7 +271,7 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   };
   app.passExam(tree); app.flushEffects();
   await settle();
-  assert.match(text(section()), /refreshes every 30 seconds.*latest 30 results/);
+  assert.match(text(section()), /refreshes every 30 seconds.*full history/);
   assert.match(text(section()), /Earlier reference answer/);
   t.mock.timers.tick(29_999);
   assert.equal(signals.length, 1);
@@ -289,7 +290,7 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   assert.equal(signals.length, 2);
   b.visibility("visible");
   assert.equal(signals.length, 2);
-  interrupted.resolve(Response.json({ results: [] }));
+  interrupted.resolve(passExamPage([]));
   await settle();
   assert.equal(signals.length, 3);
   assert.match(text(section()), /New reference answer/);
@@ -323,16 +324,79 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   assert.equal(signals.length, 6);
 });
 
+test("PassExam keeps older pages during polling and fills a gap after a burst of new questions", async t => {
+  browser(t, { pathname: "/dashboard", hash: "#passexam" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const earlierRead = deferred();
+  const calls = [];
+  let latestReads = 0;
+  const questions = (first, last) => Array.from({ length: first - last + 1 }, (_, index) => {
+    const number = first - index;
+    return { id: `question-${number}`, createdAt: new Date(Date.UTC(2026, 10, 28, 11, number)).toISOString(),
+      questionMarkdown: `Practice question ${number}`, answerMarkdown: `Reference answer ${number}` };
+  });
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.startsWith("/api/account/usage")) return Response.json(report());
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.cache, "no-store");
+    calls.push(url);
+    if (url === "/api/account/passexam") {
+      switch (++latestReads) {
+        case 1: return passExamPage(questions(60, 31), "before-31");
+        case 2: return passExamPage(questions(61, 32), "before-32");
+        default: return passExamPage(questions(100, 71), "cursor/71+");
+      }
+    }
+    switch (url) {
+      case "/api/account/passexam?cursor=before-31": return earlierRead.promise;
+      case "/api/account/passexam?cursor=cursor%2F71%2B": return passExamPage(questions(70, 41), "before-41");
+      case "/api/account/passexam?cursor=before-41": return passExamPage(questions(40, 11), "before-11");
+      case "/api/account/passexam?cursor=before-11": return passExamPage(questions(10, 1));
+      default: assert.fail(`Unexpected PassExam request ${url}`);
+    }
+  });
+  const app = application(t, { initialDashboard: true });
+  app.passExam(await mounted(app)); app.flushEffects();
+  await settle();
+  const section = () => app.passExam(app.render());
+  const rendered = () => walk(section(), item => item.type === "details").map(item => item.key);
+  const loadEarlier = () => button(section(), "Load earlier questions").props.onClick();
+  assert.deepEqual(rendered(), questions(60, 31).map(item => item.id));
+  loadEarlier();
+  t.mock.timers.tick(30_000);
+  assert.equal(calls.length, 2, "latest poll waits for pending older read");
+  earlierRead.resolve(passExamPage(questions(30, 1)));
+  await settle();
+  assert.equal(calls.length, 3);
+  assert.deepEqual(rendered(), questions(61, 1).map(item => item.id));
+  assert.match(text(section()), /All questions are shown/);
+  assert.equal(walk(section(), item => item.type === "details" && item.props.open)[0].key, "question-60");
+
+  t.mock.timers.tick(30_000);
+  await settle();
+  assert.deepEqual(rendered(), [...questions(100, 71), ...questions(61, 1)].map(item => item.id));
+  loadEarlier();
+  await settle();
+  assert.deepEqual(rendered(), questions(100, 1).map(item => item.id));
+  loadEarlier();
+  await settle();
+  loadEarlier();
+  await settle();
+  assert.deepEqual(rendered(), questions(100, 1).map(item => item.id));
+  assert.equal(walk(section(), item => item.type === "button" && text(item).trim() === "Load earlier questions").length, 0);
+  assert.match(text(section()), /All questions are shown/);
+});
+
 test("PassExam clears results and cancels polling when the account session expires", async t => {
   const b = browser(t, { pathname: "/dashboard", hash: "#passexam" });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let reads = 0;
   t.mock.method(globalThis, "fetch", async url => {
     if (url.startsWith("/api/account/usage")) return Response.json(report());
-    assert.equal(url, "/api/desktop/passexam");
+    assert.equal(url, "/api/account/passexam");
     if (++reads > 1) return Response.json({}, { status: 401 });
-    return Response.json({ results: [{ id: "private", createdAt: "2026-11-28T11:00:00Z",
-      questionMarkdown: "Private practice question", answerMarkdown: "Private answer" }] });
+    return passExamPage([{ id: "private", createdAt: "2026-11-28T11:00:00Z",
+      questionMarkdown: "Private practice question", answerMarkdown: "Private answer" }]);
   });
   const app = application(t, { initialDashboard: true });
   const tree = await mounted(app);

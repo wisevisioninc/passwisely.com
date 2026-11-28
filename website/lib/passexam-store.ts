@@ -58,4 +58,11 @@ export const passExamStore = {
   listResults(userId: string) {
     return adminRpc<PassExamResult[]>("passexam_list_results", { p_user_id: userId });
   },
+
+  listResultsPage(userId: string, before?: { createdAt: string; id: string }) {
+    return adminRpc<PassExamResult[]>("passexam_list_results_page", {
+      p_user_id: userId,
+      ...(before ? { p_before_created_at: before.createdAt, p_before_id: before.id } : {}),
+    });
+  },
 };

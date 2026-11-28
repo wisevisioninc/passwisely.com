@@ -105,14 +105,53 @@ test("PassExam migration scopes deduplication, retries and history to an account
       assert.deepEqual(await lookup(owner, image), { result: null });
     });
 
-    await t.test("retention bounds historical questions and recent image hashes", async () => {
+    await t.test("the history upgrade preserves existing questions and pages past 300 by timestamp and id", async () => {
       await sql(`insert into public.passexam_questions (user_id, question_hash, question_markdown, answer_markdown, created_at)
-        select $1, lpad(to_hex(g), 64, '0'), 'Q', 'A', now() - interval '1 day'
+        select $1, lpad(to_hex(g), 64, '0'), 'Q', 'A',
+          (now() - interval '1 day') + (g / 150) * interval '1 microsecond'
         from generate_series(1, 301) g`, [owner]);
-      await finish(owner, await claim(owner, hash("e")));
-      const saved = await sql("select count(*)::int as size from public.passexam_questions where user_id = $1 and answer_markdown is not null", [owner]);
-      assert.equal(saved.rows[0].size, 300);
+      await sql(`insert into public.passexam_questions (user_id, question_hash, question_markdown, answer_markdown)
+        values ($1, $2, 'Other account question', 'Other account answer')`, [other, hash("e")]);
+      const orderedIds = async () => {
+        const { rows } = await sql(`select id from public.passexam_questions
+          where user_id = $1 and answer_markdown is not null order by created_at desc, id desc`, [owner]);
+        return rows.map(row => row.id);
+      };
+      const before = await orderedIds();
+      await db.exec(await readFile(new URL("../supabase/migrations/0013_passexam_history.sql", import.meta.url), "utf8"));
+      const completed = await finish(owner, await claim(owner, hash("e")));
+      const expected = [completed.id, ...before];
+      assert.deepEqual(await orderedIds(), expected);
+      assert.ok(expected.length > 300);
+
+      for (const role of ["anon", "authenticated"]) {
+        await db.exec("set role " + role);
+        await assert.rejects(rpc("list_results_page", owner), /permission denied/);
+      }
+      await db.exec("set role service_role");
       assert.equal((await rpc("list_results", owner)).length, 30);
+      await assert.rejects(rpc("list_results_page", owner, completed.createdAt), /Both PassExam history cursor values are required/);
+      await assert.rejects(rpc("list_results_page", owner, null, completed.id), /Both PassExam history cursor values are required/);
+
+      const actual = [];
+      let cursor = [];
+      while (actual.length < expected.length) {
+        const page = await rpc("list_results_page", owner, ...cursor);
+        assert.equal(page.length, Math.min(31, expected.length - actual.length));
+        const visible = page.slice(0, 30);
+        actual.push(...visible.map(result => result.id));
+        const last = visible.at(-1);
+        cursor = [last.createdAt, last.id];
+      }
+      assert.deepEqual(actual, expected);
+      assert.deepEqual(await rpc("list_results_page", owner, ...cursor), []);
+      const otherResults = await rpc("list_results_page", other);
+      assert.equal(otherResults.length, 1);
+      assert.equal(otherResults[0].questionMarkdown, "Other account question");
+      await db.exec("reset role");
+    });
+
+    await t.test("retention continues to bound recent image hashes", async () => {
       await sql(`insert into public.passexam_image_cache (user_id, image_hash, cached_at, expires_at)
         select $1, lpad(to_hex(g), 64, '0'), now() - interval '1 day', now() + interval '1 day'
         from generate_series(1, 1001) g`, [owner]);

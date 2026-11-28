@@ -100,7 +100,7 @@ export async function requestPassExamPasswordReset(email: string, request: Reque
   try {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
       headers: {
         authorization: `Bearer ${apiKey}`,

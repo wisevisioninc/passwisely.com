@@ -97,8 +97,14 @@ async function request<T>(
   const response = await fetch(`${config.url}${path}`, {
     ...init,
     headers,
-    ...(isPassExam ? { redirect: "error" as const } : {}),
+    ...(isPassExam ? { redirect: "manual" as const } : {}),
   });
+  // Workerd does not implement redirect: "error". Manual mode keeps the
+  // project key on the configured origin and lets us reject upstream redirects.
+  if (isPassExam && response.status >= 300 && response.status < 400) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new SupabaseRequestError("PassExam Supabase endpoint returned a redirect.", response.status);
+  }
   const text = await response.text();
   const payload = text ? (JSON.parse(text) as unknown) : null;
   if (!response.ok) {

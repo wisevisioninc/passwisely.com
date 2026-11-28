@@ -86,7 +86,7 @@ test("PassExam accesses only its own tables and RPCs on a shared HTTPS project",
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(new URL(url).origin, exam.PASSEXAM_SUPABASE_URL);
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     calls.push([new URL(url).pathname, init.headers.get("apikey")]);
     return Response.json([]);
   });
@@ -108,6 +108,18 @@ test("PassExam accesses only its own tables and RPCs on a shared HTTPS project",
     ["/rest/v1/rpc/passexam_auth_login", exam.PASSEXAM_SUPABASE_SECRET_KEY],
     ["/rest/v1/rpc/passexam_account_list_results_page", exam.PASSEXAM_SUPABASE_SECRET_KEY],
   ]);
+});
+
+test("PassExam rejects a Supabase redirect without forwarding project credentials", async t => {
+  const { adminRest } = application(exam)(source("lib/supabase.ts"));
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push(new URL(url).origin);
+    assert.equal(init.redirect, "manual");
+    return new Response("<h1>Moved</h1>", { status: 307, headers: { location: "https://redirect.example.test" } });
+  });
+  await assert.rejects(adminRest("profiles"), { status: 307, message: "PassExam Supabase endpoint returned a redirect." });
+  assert.deepEqual(calls, [exam.PASSEXAM_SUPABASE_URL]);
 });
 
 test("PassExam sends a current Supabase secret via apikey and requires no publishable key", async t => {

@@ -82,6 +82,7 @@ function application(db, t) {
     const url = new URL(target);
     if (url.origin === "https://api.resend.com") {
       assert.equal(url.pathname, "/emails");
+      assert.equal(options.redirect, "manual");
       assert.equal(options.headers.authorization, "Bearer fixture-mail-key");
       mail.push(JSON.parse(options.body));
       return Response.json({ id: "mail-id" });

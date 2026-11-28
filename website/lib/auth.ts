@@ -9,16 +9,18 @@ import {
   type ProfileRow,
   type SupabaseSession,
 } from "@/lib/supabase";
+import {
+  getPassExamSession,
+  PASS_EXAM_SESSION_SECONDS,
+  revokePassExamSession,
+  type PassExamSessionKind,
+} from "./passexam-auth";
 import { getSiteProduct } from "./site-product";
 
 const DESKTOP_SESSION_SECONDS = 60 * 60 * 24 * 30;
 const encoder = new TextEncoder();
-
-function sessionCookies() {
-  return getSiteProduct() === "passexam"
-    ? { access: "pe_access", refresh: "pe_refresh" }
-    : { access: "pw_access", refresh: "pw_refresh" };
-}
+const passWiselyCookies = { access: "pw_access", refresh: "pw_refresh" };
+const passExamCookie = "pe_access";
 
 export interface AccountUser {
   id: string;
@@ -60,8 +62,12 @@ export function normalizeEmail(value: unknown): string {
   return typeof value === "string" ? value.trim().toLowerCase() : "";
 }
 
+export function isValidEmail(email: string): boolean {
+  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 export function validateCredentials(email: string, password: unknown): string | null {
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+  if (!isValidEmail(email)) {
     return "Please enter a valid email address.";
   }
   return validatePassword(password);
@@ -82,7 +88,7 @@ export function validatePassword(password: unknown): string | null {
 
 async function setWebSession(session: SupabaseSession): Promise<void> {
   const cookieStore = await cookies();
-  const names = sessionCookies();
+  const names = passWiselyCookies;
   const secure = process.env.NODE_ENV !== "development";
   cookieStore.set(names.access, session.access_token, {
     httpOnly: true,
@@ -101,12 +107,58 @@ async function setWebSession(session: SupabaseSession): Promise<void> {
 }
 
 export async function createSession(session: SupabaseSession): Promise<void> {
+  if (getSiteProduct() === "passexam") throw new Error("Invalid PassExam session method.");
   await setWebSession(session);
 }
 
-export async function clearSession(): Promise<void> {
+export async function createPassExamWebSession(token: string): Promise<void> {
   const cookieStore = await cookies();
-  const names = sessionCookies();
+  cookieStore.set(passExamCookie, token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV !== "development",
+    sameSite: "lax",
+    path: "/",
+    maxAge: PASS_EXAM_SESSION_SECONDS,
+  });
+}
+
+export async function finishPassExamSignIn(userId: string, token: string, kind: PassExamSessionKind): Promise<Response> {
+  const profile = await getProfile(userId);
+  if (!profile) return jsonError("Account profile is unavailable.", 503);
+  const user = profileToUser(profile);
+  if (kind === "desktop") return Response.json({ user, token }, { headers: { "cache-control": "no-store" } });
+  await createPassExamWebSession(token);
+  return Response.json({ user }, { headers: { "cache-control": "no-store" } });
+}
+
+export function passExamRateLimited(): Response {
+  return Response.json({ error: "Too many attempts. Please try again later.", code: "rate_limited" }, {
+    status: 429,
+    headers: { "cache-control": "no-store", "retry-after": "900" },
+  });
+}
+
+export async function clearSession(request?: Request): Promise<void> {
+  if (getSiteProduct() === "passexam") {
+    const token = request ? getBearerToken(request) : "";
+    if (token) {
+      await revokePassExamSession(token, "desktop");
+      return;
+    }
+    const cookieStore = await cookies();
+    const accessToken = cookieStore.get(passExamCookie)?.value;
+    if (accessToken) await revokePassExamSession(accessToken, "web");
+    cookieStore.set(passExamCookie, "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV !== "development",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+    });
+    return;
+  }
+  const cookieStore = await cookies();
+  const names = passWiselyCookies;
   const accessToken = cookieStore.get(names.access)?.value;
   if (accessToken) await signOut(accessToken).catch(() => undefined);
   for (const name of [names.access, names.refresh]) {
@@ -132,7 +184,18 @@ async function userFromAccessToken(accessToken: string): Promise<AccountUser | n
 
 export async function getCurrentUser(): Promise<AccountUser | null> {
   const cookieStore = await cookies();
-  const names = sessionCookies();
+  if (getSiteProduct() === "passexam") {
+    const token = cookieStore.get(passExamCookie)?.value;
+    if (!token) return null;
+    try {
+      const userId = await getPassExamSession(token, "web");
+      const profile = userId ? await getProfile(userId) : null;
+      return profile ? profileToUser(profile) : null;
+    } catch {
+      return null;
+    }
+  }
+  const names = passWiselyCookies;
   const accessToken = cookieStore.get(names.access)?.value || "";
   if (accessToken) {
     const user = await userFromAccessToken(accessToken);
@@ -190,6 +253,12 @@ export async function getApiUser(request: Request): Promise<AccountUser | null> 
   const token = getBearerToken(request);
   if (!token) return getCurrentUser();
 
+  if (getSiteProduct() === "passexam") {
+    const userId = await getPassExamSession(token, "desktop");
+    const profile = userId ? await getProfile(userId) : null;
+    return profile ? profileToUser(profile) : null;
+  }
+
   if (looksLikeJwt(token)) {
     const supabaseUser = await userFromAccessToken(token);
     if (supabaseUser) return supabaseUser;
@@ -207,6 +276,7 @@ export async function getApiUser(request: Request): Promise<AccountUser | null> 
 export async function getApiUserId(request: Request): Promise<string | null> {
   const token = getBearerToken(request);
   if (!token) return (await getCurrentUser())?.id || null;
+  if (getSiteProduct() === "passexam") return getPassExamSession(token, "desktop");
   if (looksLikeJwt(token)) {
     const supabaseUser = await userFromAccessToken(token);
     if (supabaseUser) return supabaseUser.id;
@@ -217,6 +287,7 @@ export async function getApiUserId(request: Request): Promise<string | null> {
 }
 
 export async function createApiSession(userId: string): Promise<string> {
+  if (getSiteProduct() === "passexam") throw new Error("Invalid PassExam session method.");
   const token = randomToken();
   await adminRest("desktop_sessions", {
     method: "POST",

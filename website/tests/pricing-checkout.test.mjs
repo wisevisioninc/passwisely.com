@@ -428,24 +428,25 @@ test("real trial action invokes registration only; paid actions retain versioned
   assert.equal(walk(PricingPlans({ locale: "en", busy: true, onRegisterTrial: noop, onBuy: noop }), e => e.type === "button").every(e => e.props.disabled), true);
 });
 
+const merchantEnvironment = {
+  ALIPAY_APP_ID: "synthetic-app",
+  ALIPAY_SELLER_ID: "2088000000000000",
+  ALIPAY_PRIVATE_KEY: "synthetic-private-key",
+  ALIPAY_PUBLIC_KEY: "synthetic-public-key",
+  WECHAT_PAY_APP_ID: "fixture-app",
+  WECHAT_PAY_MCH_ID: "fixture-merchant",
+  WECHAT_PAY_MCH_SERIAL_NO: "fixture-serial",
+  WECHAT_PAY_PRIVATE_KEY: "synthetic-wechat-private-key",
+  WECHAT_PAY_API_V3_KEY: "synthetic-wechat-api-v3-key",
+  WECHAT_PAY_PUBLIC_KEY_ID: "PUB_KEY_ID_fixture",
+  WECHAT_PAY_PUBLIC_KEY: "synthetic-wechat-public-key",
+};
+
 function checkoutApplication({ providerError, notificationError, completionError, paymentEnvironment = {} } = {}) {
   let user = { id: "fixture-user" };
-  const env = {
-    ALIPAY_APP_ID: "synthetic-app",
-    ALIPAY_SELLER_ID: "2088000000000000",
-    ALIPAY_PRIVATE_KEY: "synthetic-private-key",
-    ALIPAY_PUBLIC_KEY: "synthetic-public-key",
-    WECHAT_PAY_APP_ID: "fixture-app",
-    WECHAT_PAY_MCH_ID: "fixture-merchant",
-    WECHAT_PAY_MCH_SERIAL_NO: "fixture-serial",
-    WECHAT_PAY_PRIVATE_KEY: "synthetic-wechat-private-key",
-    WECHAT_PAY_API_V3_KEY: "synthetic-wechat-api-v3-key",
-    WECHAT_PAY_PUBLIC_KEY_ID: "PUB_KEY_ID_fixture",
-    WECHAT_PAY_PUBLIC_KEY: "synthetic-wechat-public-key",
-    ...paymentEnvironment,
-  };
+  const env = { ...merchantEnvironment, ...paymentEnvironment };
   const rows = [], providerCalls = [], failures = [], completions = [];
-  const orders = sourceModule("lib/payments/orders.ts", { "@/lib/supabase": {
+  const orders = sourceModule("lib/payments/orders.ts", { "cloudflare:workers": { env }, "@/lib/supabase": {
     adminRest: async (url, init) => {
       if (url === "purchases") { rows.push(JSON.parse(init.body)); return []; }
       if (init?.method === "PATCH") { failures.push(url); return []; }
@@ -609,6 +610,33 @@ test("WeChat rejects a CNY callback for a local USD order before credit completi
   assert.equal(order.status, "pending");
 });
 
+test("checkout reuses merchant settings with distinct PassExam order numbers and callback origin", async () => {
+  const wiseOrigin = "https://passwisely.example.test";
+  const examOrigin = "https://passexam.example.test";
+  const wise = checkoutApplication({ paymentEnvironment: { PUBLIC_SITE_URL: wiseOrigin } });
+  const exam = checkoutApplication({ paymentEnvironment: {
+    PUBLIC_SITE_URL: wiseOrigin,
+    PASSEXAM_PUBLIC_SITE_URL: examOrigin,
+    SITE_PRODUCT: "passexam",
+    ...Object.fromEntries(Object.entries(merchantEnvironment).map(([key, value]) => [`PASSEXAM_${key}`, value])),
+  } });
+
+  for (const [app, prefix, origin] of [[wise, "PW", wiseOrigin], [exam, "PE", examOrigin]]) {
+    for (const provider of ["alipay", "wechat"]) {
+      const response = await app.send({ packId: "pro_monthly_v2", provider });
+      assert.equal(response.status, 200);
+      const row = app.rows.at(-1);
+      assert.ok(row.merchant_order_no.startsWith(prefix));
+      assert.equal(app.providerCalls.at(-1)[1].merchantOrderNo, row.merchant_order_no);
+      assert.equal(app.providerCalls.at(-1)[1].origin, origin);
+    }
+  }
+  const historicalExamOrder = exam.historicalWechatOrder();
+  assert.equal((await exam.notifyWechat(historicalExamOrder)).status, 200);
+  assert.equal(exam.completions[0][1].p_purchase_id, historicalExamOrder.id);
+  assert.deepEqual(wise.completions, []);
+});
+
 test("historical WeChat pending orders still complete through verified callbacks with amount verification intact", async () => {
   const app = checkoutApplication();
   const order = app.historicalWechatOrder();
@@ -636,7 +664,7 @@ for (const boundary of ["notification", "completion"]) test(`WeChat callback ${b
 test("historical Stripe callback delegates only order identity to the real transaction owner", async () => {
   const calls = [];
   const backend = { adminRest: async path => { calls.push(["read", path]); return [{ id: "old-starter-order" }]; }, adminRpc: async (name, args) => { calls.push([name, args]); return "completed"; } };
-  const orders = sourceModule("lib/payments/orders.ts", { "@/lib/supabase": backend });
+  const orders = sourceModule("lib/payments/orders.ts", { "cloudflare:workers": { env: {} }, "@/lib/supabase": backend });
   const { POST } = sourceModule("app/api/stripe/webhook/route.ts", {
     "@/lib/stripe": { verifyStripeSignature: async () => true },
     "@/lib/payments/orders": orders, "@/lib/supabase": backend,

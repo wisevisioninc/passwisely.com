@@ -18,7 +18,7 @@ const wise = {
 };
 const exam = {
   SITE_PRODUCT: "passexam",
-  PASSEXAM_SUPABASE_URL: "https://exam-db.test",
+  PASSEXAM_SUPABASE_URL: wise.SUPABASE_URL,
   PASSEXAM_SUPABASE_PUBLISHABLE_KEY: "fixture-exam-public",
   PASSEXAM_SUPABASE_SECRET_KEY: "fixture-exam-private",
   PASSEXAM_PUBLIC_SITE_URL: "https://exam.test",
@@ -75,33 +75,45 @@ test("database, origin and checkout use only their product configuration", () =>
   assert.throws(missing.getPublicSiteOrigin, /Invalid PUBLIC_SITE_URL/);
   assert.throws(missing.getAlipayConfig, /missing: ALIPAY_APP_ID/);
   const same = modules({ ...wise, ...exam, PASSEXAM_SUPABASE_URL: wise.SUPABASE_URL + "/", PASSEXAM_PUBLIC_SITE_URL: wise.PUBLIC_SITE_URL + "/" });
-  assert.throws(same.getSupabaseConfig, /independent SUPABASE_URL/);
+  assert.equal(same.getSupabaseConfig().url, wise.SUPABASE_URL);
   assert.throws(same.getPublicSiteOrigin, /independent PUBLIC_SITE_URL/);
   assert.throws(modules({ ...exam, PASSEXAM_PUBLIC_SITE_URL: "https://passwisely.cn" }).getPublicSiteOrigin, /own public origin/);
 });
 
-test("PassExam Supabase traffic goes only to its configured HTTPS project with no redirects", async t => {
-  const { signInWithPassword, adminRpc } = application({ ...wise, ...exam })(source("lib/supabase.ts"));
+test("PassExam accesses only its own tables and RPCs on a shared HTTPS project", async t => {
+  const { signInWithPassword, getAuthUser, createConfirmedUser, adminRest, adminRpc, getProfile } =
+    application({ ...wise, ...exam })(source("lib/supabase.ts"));
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     assert.equal(new URL(url).origin, exam.PASSEXAM_SUPABASE_URL);
     assert.equal(init.redirect, "error");
     calls.push([new URL(url).pathname, init.headers.get("apikey")]);
-    return Response.json({});
+    return Response.json([]);
   });
-  await signInWithPassword("same@example.test", "fixture-password");
+  await assert.rejects(signInWithPassword("same@example.test", "fixture-password"), /own account store/);
+  await assert.rejects(getAuthUser("wise.user.jwt"), /own account store/);
+  await assert.rejects(createConfirmedUser({ email: "same@example.test", password: "fixture-password", locale: "en" }), /own account store/);
+  await assert.rejects(adminRest("%2e%2e/profiles"), /Unsupported PassExam database endpoint/);
+  await assert.rejects(adminRest("download_events"), /Unsupported PassExam database endpoint/);
+  await assert.rejects(adminRpc("admin_performance_statistics", {}), /Unsupported PassExam database endpoint/);
+  await getProfile("exam-user");
+  await adminRest("purchases?merchant_order_no=eq.PE123");
   await adminRpc("consume_credits", { p_cost: 1 });
+  await adminRpc("auth_login", {});
+  await adminRpc("passexam_list_results_page", { p_user_id: "exam-user" });
   assert.deepEqual(calls, [
-    ["/auth/v1/token", exam.PASSEXAM_SUPABASE_PUBLISHABLE_KEY],
-    ["/rest/v1/rpc/consume_credits", exam.PASSEXAM_SUPABASE_SECRET_KEY],
+    ["/rest/v1/passexam_profiles", exam.PASSEXAM_SUPABASE_SECRET_KEY],
+    ["/rest/v1/passexam_purchases", exam.PASSEXAM_SUPABASE_SECRET_KEY],
+    ["/rest/v1/rpc/passexam_consume_credits", exam.PASSEXAM_SUPABASE_SECRET_KEY],
+    ["/rest/v1/rpc/passexam_auth_login", exam.PASSEXAM_SUPABASE_SECRET_KEY],
+    ["/rest/v1/rpc/passexam_account_list_results_page", exam.PASSEXAM_SUPABASE_SECRET_KEY],
   ]);
 });
 
-test("PassExam sends current Supabase keys via apikey and reserves bearer for the user session", async t => {
-  const publishable = "sb_publishable_fixture_exam";
+test("PassExam sends a current Supabase secret via apikey and requires no publishable key", async t => {
   const secret = "sb_secret_fixture_exam";
-  const { signInWithPassword, getAuthUser, adminRest } = application({
-    ...exam, PASSEXAM_SUPABASE_PUBLISHABLE_KEY: publishable, PASSEXAM_SUPABASE_SECRET_KEY: secret,
+  const { adminRest } = application({
+    ...exam, PASSEXAM_SUPABASE_PUBLISHABLE_KEY: undefined, PASSEXAM_SUPABASE_SECRET_KEY: secret,
   })(source("lib/supabase.ts"));
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, { headers }) => {
@@ -109,13 +121,9 @@ test("PassExam sends current Supabase keys via apikey and reserves bearer for th
     return Response.json({});
   });
 
-  await signInWithPassword("same@example.test", "fixture-password");
-  await getAuthUser("exam.user.jwt");
   await adminRest("profiles");
   assert.deepEqual(calls, [
-    ["/auth/v1/token", publishable, null],
-    ["/auth/v1/user", publishable, "Bearer exam.user.jwt"],
-    ["/rest/v1/profiles", secret, null],
+    ["/rest/v1/passexam_profiles", secret, null],
   ]);
 });
 
@@ -135,12 +143,10 @@ test("Supabase bearer headers remain compatible with PassExam legacy keys and Pa
     return Response.json({});
   });
 
-  await passExamLegacy.signInWithPassword("same@example.test", "fixture-password");
   await passExamLegacy.adminRest("profiles");
   await passWisely.signInWithPassword("same@example.test", "fixture-password");
   await passWisely.adminRest("profiles");
   assert.deepEqual(calls, [
-    ["exam.legacy.anon", "Bearer exam.legacy.anon"],
     ["exam.legacy.service", "Bearer exam.legacy.service"],
     ["sb_publishable_fixture_wise", "Bearer sb_publishable_fixture_wise"],
     ["sb_secret_fixture_wise", "Bearer sb_secret_fixture_wise"],
@@ -158,6 +164,13 @@ test("PassExam cookies cannot become PassWisely sessions or be cleared by PassWi
       async getProfile(id) { return { id, email: "same@example.test" }; },
       async signOut(token) { reads.push(`signed-out:${token}`); },
     },
+    "./passexam-auth": {
+      PASS_EXAM_SESSION_SECONDS: 30 * 24 * 60 * 60,
+      async getPassExamSession(token, kind) {
+        assert.equal(kind, "web");
+        return token === "exam-session" ? "exam-user" : null;
+      },
+    },
   };
   const wiseAuth = application(wise, mocks)(source("lib/auth.ts"));
   const examAuth = application(exam, mocks)(source("lib/auth.ts"));
@@ -165,13 +178,13 @@ test("PassExam cookies cannot become PassWisely sessions or be cleared by PassWi
   await wiseAuth.createSession({ access_token: "wise-user", refresh_token: "wise-refresh", expires_in: 3600 });
   assert.equal(await examAuth.getApiUserId(request), null);
   assert.deepEqual(reads, []);
-  await examAuth.createSession({ access_token: "exam-user", refresh_token: "exam-refresh", expires_in: 3600 });
+  await examAuth.createPassExamWebSession("exam-session");
   assert.equal(await examAuth.getApiUserId(request), "exam-user");
   assert.equal(await wiseAuth.getApiUserId(request), "wise-user");
   assert.equal(jar.get("pe_access").options.httpOnly, true);
   await wiseAuth.clearSession();
   assert.equal(jar.get("pw_access").value, "");
-  assert.equal(jar.get("pe_access").value, "exam-user");
+  assert.equal(jar.get("pe_access").value, "exam-session");
   assert.equal(await examAuth.getApiUserId(request), "exam-user");
 });
 
@@ -200,13 +213,25 @@ test("PassExam model and admin configuration do not use PassWisely secrets", asy
 });
 
 test("PassExam invalid credentials never query or migrate a PassWisely legacy account", async () => {
-  let profileLookups = 0;
+  let loginAttempts = 0;
   const { POST } = application(exam, {
-    "@/lib/auth": { normalizeEmail: (email) => email, jsonError: (error, status, code) => Response.json({ error, code }, { status }) },
+    "@/lib/auth": {
+      normalizeEmail: (email) => email,
+      isValidEmail: () => true,
+      validatePassword: () => null,
+      jsonError: (error, status, code) => Response.json({ error, code }, { status }),
+    },
+    "@/lib/passexam-auth": {
+      async startPassExamSession({ email }) {
+        assert.equal(email, "same@example.test");
+        loginAttempts++;
+        return { status: "email_not_found" };
+      },
+    },
     "@/db": { getD1() { assert.fail("PassExam must not consult the PassWisely D1 binding"); } },
     "@/lib/supabase": {
-      async signInWithPassword() { throw new Error("Invalid credentials"); },
-      async findProfileByEmail(email) { assert.equal(email, "same@example.test"); profileLookups++; return null; },
+      async signInWithPassword() { assert.fail("PassExam must not consult Supabase Auth"); },
+      async findProfileByEmail() { assert.fail("PassExam must use its own login path"); },
     },
   })(source("app/api/auth/login/route.ts"));
   const response = await POST(new Request("https://exam.test/api/auth/login", {
@@ -214,5 +239,5 @@ test("PassExam invalid credentials never query or migrate a PassWisely legacy ac
   }));
   assert.equal(response.status, 401);
   assert.equal((await response.json()).code, "email_not_found");
-  assert.equal(profileLookups, 1);
+  assert.equal(loginAttempts, 1);
 });

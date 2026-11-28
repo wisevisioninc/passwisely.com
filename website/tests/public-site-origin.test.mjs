@@ -127,6 +127,8 @@ function application(environment) {
   } })(filename("app/api/checkout/route.ts"));
   class SupabaseRequestError extends Error {}
   const forgotPassword = createProductionTsLoader({ mocks: {
+    "@/lib/site-product": { getSiteProduct: () => "passwisely" },
+    "@/lib/passexam-auth": {},
     "@/lib/public-site": owner,
     "@/lib/auth": {
       normalizeEmail: value => typeof value === "string" ? value.trim().toLowerCase() : "",

@@ -25,7 +25,7 @@ export function getSiteProductName(): "PassWisely" | "PassExam" {
 }
 
 export function requireIndependentOrigin(
-  name: "SUPABASE_URL" | "PUBLIC_SITE_URL",
+  name: "PUBLIC_SITE_URL",
   origin: string,
   environment: SiteEnvironment = runtimeEnvironment(),
 ): void {

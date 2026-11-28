@@ -1,8 +1,10 @@
 import {
   createApiSession,
   createSession,
+  finishPassExamSignIn,
   jsonError,
   normalizeEmail,
+  passExamRateLimited,
   validateCredentials,
 } from "@/lib/auth";
 import {
@@ -12,13 +14,15 @@ import {
   SupabaseRequestError,
 } from "@/lib/supabase";
 import { getAdminSettings } from "@/lib/admin-data";
+import { startPassExamSession } from "@/lib/passexam-auth";
+import { getSiteProduct } from "@/lib/site-product";
 
 export async function POST(request: Request) {
   const settings: Record<string, string> = await getAdminSettings().catch(() => ({}));
   if (settings.registration_enabled === "false") {
     return jsonError("Registration is temporarily closed.", 403, "registration_closed");
   }
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const email = normalizeEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
   const validationError = validateCredentials(email, password);
@@ -26,6 +30,14 @@ export async function POST(request: Request) {
 
   const locale = body.locale === "en" ? "en" : "zh";
   try {
+    if (getSiteProduct() === "passexam") {
+      const kind = body.client === "desktop" ? "desktop" : "web";
+      const attempt = await startPassExamSession({ email, password, kind, locale, request });
+      if (attempt.status === "ok") return await finishPassExamSignIn(attempt.userId, attempt.token, kind);
+      if (attempt.status === "rate_limited") return passExamRateLimited();
+      if (attempt.status === "duplicate") return jsonError("An account with this email already exists.", 409);
+      return jsonError("Could not create the account. Please try again.", 500);
+    }
     const authUser = await createConfirmedUser({ email, password, locale });
     const session = await signInWithPassword(email, password);
     const profile = await getProfile(authUser.id);

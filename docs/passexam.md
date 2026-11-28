@@ -8,7 +8,7 @@ PassExam 使用自己的账号和 macOS 应用。未登录时打开应用，会�
 
 在 PassExam 网站或桌面端创建 PassExam 账号，然后在另一端使用同一个账号。网页控制台每次读取 30 条题目和参考答案，可继续加载更早记录。保持该面板打开并可见时，控制台约每 30 秒检查一次新结果，也可以手动刷新。
 
-PassExam 的 Supabase 项目持有独立的用户、登录会话、积分账本、订单及题目。同一个邮箱可以分别注册两个产品。站点使用各自的认证 Cookie，桌面端按 PassExam API 地址保存登录会话。已配置独立商户时，控制台支持通过支付宝和微信支付购买 PassExam 积分。
+两个产品可共用同一个 Supabase 项目。PassExam 的账号、登录会话、积分账本、订单及题目使用 `passexam_` 专属表。同一个邮箱可以在两个产品分别注册并设置不同密码。站点使用各自的认证 Cookie，桌面端按 PassExam API 地址保存登录会话。控制台沿用 PassWisely 的套餐和支付宝、微信收款流程。新 PassExam 订单使用 `PE` 前缀，回调在 PassExam 域名核验并入账。
 
 从旧的共享版本切换时，需要用新 PassExam 账号重新登录。旧共享账号、余额和历史的迁移属于单独的数据操作。
 
@@ -23,14 +23,16 @@ PASSEXAM_API_URL=https://passexam.example.com/api npm run passexam:build
 
 ## 独立部署 PassExam 服务端
 
-为 PassExam 使用独立的 HTTPS 域名、部署目录、Worker 实例及 Supabase 项目。在新的 PassExam Supabase 项目按文件名顺序应用 [数据库迁移](../website/supabase/migrations/)，然后应用 [PassExam Data API 授权](../website/supabase/passexam/0014_service_role_data_api_grants.sql)，注册密码找回跳转地址 `https://<PassExam 域名>/?reset=password`。
+为 PassExam 使用独立的 HTTPS 域名、部署目录和 Worker 实例。用有迁移权限的数据库连接，在现有 Supabase 项目依次应用 [专属业务表](../website/supabase/passexam/0015_shared_project_tables.sql) 和 [独立认证](../website/supabase/passexam/0016_independent_account_auth.sql)。这两项迁移新增 PassExam 数据库对象。该部署路径从 0015 开始，旧版独立项目所用的 0014 授权脚本需要跳过。旧版共享题目及订单保留在原处，如需迁移，先核验归属。PassExam 找回密码链接由应用生成并使用自己的域名。
 
 在 PassExam 部署目录的 `website` 下准备私有的 `.env.passexam` 文件。运行时读取这些绑定：
 
 - `PASSEXAM_PUBLIC_SITE_URL` 为 PassExam 网站的 HTTPS 根域名。
-- `PASSEXAM_SUPABASE_URL`、`PASSEXAM_SUPABASE_PUBLISHABLE_KEY` 和 `PASSEXAM_SUPABASE_SECRET_KEY` 指向独立 Supabase 项目。
+- `PASSEXAM_SUPABASE_URL` 和服务端专用 `PASSEXAM_SUPABASE_SECRET_KEY` 指向现有 Supabase 项目。项目密钥保存在部署环境，PassExam 服务端通过允许列表访问自己的表和 RPC。
+- `PASSEXAM_RESEND_API_KEY` 和 `PASSEXAM_PASSWORD_RESET_FROM` 用于找回密码邮件。发件地址必须由邮件服务验证。
+- 生产环境配置 `PASSEXAM_AUTH_CLIENT_IP_HEADER`，使用代理强制覆盖的单值客户端 IP 请求头启用每来源认证限速。例如在 PassExam 的 Nginx 站点设置 `proxy_set_header X-Real-IP $remote_addr` 并使用 `X-Real-IP`。
 - `PASSEXAM_AI_DEFAULT_PROVIDER`、`PASSEXAM_AI_DEFAULT_MODEL` 和该模型服务的独立密钥。模型须支持图片输入，模型密钥变量采用 `PASSEXAM_` 前缀。
-- 支付使用独立的 `PASSEXAM_ALIPAY_*` 和 `PASSEXAM_WECHAT_PAY_*` 绑定。支付回调注册到 PassExam 域名。
+- 可将现有商户凭证配置到 `PASSEXAM_ALIPAY_*` 和 `PASSEXAM_WECHAT_PAY_*`，前提是支付渠道接受 PassExam 的 HTTPS 回调域名。
 
 ```sh
 pnpm install --frozen-lockfile

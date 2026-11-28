@@ -1,9 +1,13 @@
 import {
   createApiSession,
   createSession,
+  finishPassExamSignIn,
+  isValidEmail,
   jsonError,
   normalizeEmail,
+  passExamRateLimited,
 } from "@/lib/auth";
+import { startPassExamSession } from "@/lib/passexam-auth";
 import { getD1 } from "@/db";
 import { getSiteProduct } from "../../../../lib/site-product";
 import {
@@ -148,9 +152,25 @@ async function migrateLegacyUser(
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const email = normalizeEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
+
+  if (getSiteProduct() === "passexam") {
+    if (!isValidEmail(email)) return jsonError("Account email does not exist.", 401, "email_not_found");
+    if (!password || password.length > 32) return jsonError("Password is incorrect.", 401, "invalid_password");
+    const kind = body.client === "desktop" ? "desktop" : "web";
+    try {
+      const attempt = await startPassExamSession({ email, password, kind, request });
+      if (attempt.status === "ok") return await finishPassExamSignIn(attempt.userId, attempt.token, kind);
+      if (attempt.status === "rate_limited") return passExamRateLimited();
+      return attempt.status === "email_not_found"
+        ? jsonError("Account email does not exist.", 401, "email_not_found")
+        : jsonError("Password is incorrect.", 401, "invalid_password");
+    } catch {
+      return jsonError("Account service is temporarily unavailable.", 503);
+    }
+  }
 
   let session: SupabaseSession;
   try {

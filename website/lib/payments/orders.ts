@@ -1,4 +1,5 @@
 import { adminRest, adminRpc } from "@/lib/supabase";
+import { getSiteProduct } from "../site-product";
 import {
   CREDIT_PACKS,
   isCreditPackId,
@@ -22,8 +23,9 @@ export interface PurchaseRow {
 }
 
 function merchantOrderNo(): string {
+  const prefix = getSiteProduct() === "passexam" ? "PE" : "PW";
   const random = crypto.randomUUID().replaceAll("-", "").slice(0, 12);
-  return `PW${Date.now().toString(36)}${random}`.toUpperCase();
+  return `${prefix}${Date.now().toString(36)}${random}`.toUpperCase();
 }
 
 export async function createPurchase(input: {

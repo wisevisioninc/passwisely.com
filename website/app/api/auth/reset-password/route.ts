@@ -3,6 +3,8 @@ import {
   jsonError,
   validatePassword,
 } from "@/lib/auth";
+import { completePassExamPasswordReset } from "@/lib/passexam-auth";
+import { getSiteProduct } from "@/lib/site-product";
 import {
   getAuthUser,
   SupabaseRequestError,
@@ -12,12 +14,18 @@ import {
 export async function POST(request: Request) {
   const token = getBearerToken(request);
   if (!token) return jsonError("This password reset link is invalid or expired.", 401);
-  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const password = typeof body.password === "string" ? body.password : "";
   const validationError = validatePassword(password);
   if (validationError) return jsonError(validationError, 400);
 
   try {
+    if (getSiteProduct() === "passexam") {
+      if (!(await completePassExamPasswordReset(token, password))) {
+        return jsonError("This password reset link is invalid or expired.", 401);
+      }
+      return Response.json({ success: true });
+    }
     const authUser = await getAuthUser(token);
     await updateAuthUserPassword(authUser.id, password);
     return Response.json({ success: true });

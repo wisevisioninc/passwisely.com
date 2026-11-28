@@ -1,5 +1,5 @@
 import type { CreditBalanceDetails } from "../../shared/billing";
-import { getSiteProduct, readProductSetting, requireIndependentOrigin } from "./site-product";
+import { getSiteProduct, readProductSetting } from "./site-product";
 
 export interface SupabaseAuthUser {
   id: string;
@@ -44,19 +44,18 @@ function required(name: string): string {
 
 export function getSupabaseConfig() {
   let url = required("SUPABASE_URL").replace(/\/+$/, "");
-  if (getSiteProduct() === "passexam") {
-    // Account credentials must go only to the explicitly configured Auth project.
+  const isPassExam = getSiteProduct() === "passexam";
+  if (isPassExam) {
     if (!/^https:\/\/[^/\s@?#\\]+$/i.test(url)) {
       throw new Error("Invalid PassExam Supabase URL.");
     }
     url = new URL(url).origin;
-    requireIndependentOrigin("SUPABASE_URL", url);
   }
   return {
     url,
     publishableKey:
       readProductSetting("SUPABASE_PUBLISHABLE_KEY")?.trim() ||
-      required("SUPABASE_ANON_KEY"),
+      (isPassExam ? readProductSetting("SUPABASE_ANON_KEY")?.trim() || "" : required("SUPABASE_ANON_KEY")),
     secretKey:
       readProductSetting("SUPABASE_SECRET_KEY")?.trim() ||
       required("SUPABASE_SERVICE_ROLE_KEY"),
@@ -77,9 +76,12 @@ async function request<T>(
   init: RequestInit,
   options: { accessToken?: string; admin?: boolean } = {},
 ): Promise<T> {
+  const isPassExam = getSiteProduct() === "passexam";
+  if (isPassExam && (!options.admin || !path.startsWith("/rest/v1/"))) {
+    throw new Error("PassExam uses its own account store.");
+  }
   const config = getSupabaseConfig();
   const apiKey = options.admin ? config.secretKey : config.publishableKey;
-  const isPassExam = getSiteProduct() === "passexam";
   const headers = new Headers(init.headers);
   headers.set("apikey", apiKey);
   if (options.accessToken) {
@@ -233,17 +235,15 @@ async function withCreditBalance(row: StoredProfileRow | undefined): Promise<Pro
 }
 
 export async function getProfile(userId: string): Promise<ProfileRow | null> {
-  const rows = await request<StoredProfileRow[]>(
-    `/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=id,email,locale,created_at,updated_at&limit=1`,
-    { method: "GET" }, { admin: true },
+  const rows = await adminRest<StoredProfileRow[]>(
+    `profiles?id=eq.${encodeURIComponent(userId)}&select=id,email,locale,created_at,updated_at&limit=1`,
   );
   return withCreditBalance(rows[0]);
 }
 
 export async function findProfileByEmail(email: string): Promise<ProfileRow | null> {
-  const rows = await request<StoredProfileRow[]>(
-    `/rest/v1/profiles?email=eq.${encodeURIComponent(email)}&select=id,email,locale,created_at,updated_at&limit=1`,
-    { method: "GET" }, { admin: true },
+  const rows = await adminRest<StoredProfileRow[]>(
+    `profiles?email=eq.${encodeURIComponent(email)}&select=id,email,locale,created_at,updated_at&limit=1`,
   );
   return withCreditBalance(rows[0]);
 }
@@ -254,8 +254,8 @@ export async function upsertProfile(input: {
   locale: "zh" | "en";
   credits: number;
 }): Promise<void> {
-  await request(
-    "/rest/v1/profiles?on_conflict=id",
+  await adminRest(
+    "profiles?on_conflict=id",
     {
       method: "POST",
       headers: { prefer: "resolution=merge-duplicates,return=minimal" },
@@ -264,14 +264,43 @@ export async function upsertProfile(input: {
         updated_at: new Date().toISOString(),
       }),
     },
-    { admin: true },
   );
 }
 
-export function adminRest<T>(
+const passExamTables = new Set([
+  "admin_settings", "credit_transactions", "profiles", "purchases", "usage_events",
+]);
+
+const passExamRpcs = new Set([
+  "account_usage_statistics", "complete_purchase", "consume_credits", "get_credit_balance",
+  "auth_register", "auth_login", "auth_get_session", "auth_revoke_session",
+  "auth_change_password", "auth_begin_reset", "auth_complete_reset",
+]);
+
+const passExamHistoryRpcs = new Set([
+  "passexam_lookup_image", "passexam_claim_question", "passexam_finish_question",
+  "passexam_release_question", "passexam_remember_image", "passexam_list_results",
+  "passexam_list_results_page",
+]);
+
+function getPassExamRestPath(path: string): string {
+  const queryStart = path.indexOf("?");
+  const endpoint = queryStart === -1 ? path : path.slice(0, queryStart);
+  const query = queryStart === -1 ? "" : path.slice(queryStart);
+  if (passExamTables.has(endpoint)) return `passexam_${endpoint}${query}`;
+  if (endpoint.startsWith("rpc/")) {
+    const rpc = endpoint.slice("rpc/".length);
+    if (passExamRpcs.has(rpc)) return `rpc/passexam_${rpc}${query}`;
+    if (passExamHistoryRpcs.has(rpc)) return `rpc/passexam_account_${rpc.slice("passexam_".length)}${query}`;
+  }
+  throw new Error("Unsupported PassExam database endpoint.");
+}
+
+export async function adminRest<T>(
   path: string,
   init: RequestInit = { method: "GET" },
 ): Promise<T> {
+  if (getSiteProduct() === "passexam") path = getPassExamRestPath(path);
   return request<T>(`/rest/v1/${path}`, init, { admin: true });
 }
 

@@ -46,6 +46,18 @@ test("Kimi on the Moonshot origin uses the pooled loopback transport", async t =
   assert.equal(calls[0].init.headers.get("authorization"), "Bearer fixture");
 });
 
+test("PassExam sends Kimi requests directly without using the PassWisely relay or following redirects", async t => {
+  const origin = "https://api.moonshot.cn/v1/chat/completions";
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init.redirect, init.headers.get("x-wise-total-timeout-ms")]);
+    return new Response(null, { status: 307, headers: { location: "https://redirect.example.invalid" } });
+  });
+  const response = await fetchModelProvider("kimi", origin, {}, 90_000, "passexam");
+  assert.equal(response.status, 307);
+  assert.deepEqual(calls, [[origin, "manual", null]]);
+});
+
 test("Kimi falls back to the direct origin only when the loopback process is unreachable", async t => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {

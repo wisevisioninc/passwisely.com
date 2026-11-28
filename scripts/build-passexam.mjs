@@ -13,14 +13,20 @@ const { values: options } = parseArgs({ options: {
   stage: { type: "boolean" },
   platform: { type: "string" },
   arch: { type: "string" },
+  target: { type: "string" },
 } });
 const stageOnly = options.stage ?? false;
 const platform = options.platform ?? (process.platform === "win32" ? "win" : "mac");
 const arch = options.arch ?? (platform === "win" ? "x64" : process.arch);
+const defaultTarget = platform === "mac" ? "dmg" : "nsis";
+const target = options.target ?? defaultTarget;
 const configuredApiBase = process.env.PASSEXAM_API_URL;
 
 if (platform !== "mac" && platform !== "win") {
   throw new Error("Pass --platform mac or --platform win.");
+}
+if (target !== defaultTarget && !(platform === "mac" && target === "zip")) {
+  throw new Error("Choose dmg or zip for macOS, or nsis for Windows.");
 }
 if (!stageOnly && (arch !== "x64" && (platform !== "mac" || arch !== "arm64"))) {
   throw new Error("Choose x64 or arm64 for macOS, or x64 for Windows.");
@@ -85,6 +91,7 @@ if (!stageOnly) {
             NSScreenCaptureUsageDescription: "PassExam captures the display you select during a practice session.",
           },
         },
+        dmg: { writeUpdateInfo: false },
       } : {
         win: {
           artifactName: "${productName}-${version}-${arch}-win.${ext}",
@@ -97,7 +104,7 @@ if (!stageOnly) {
         },
       }),
     },
-    targets: mac ? Platform.MAC.createTarget(["zip"], Arch[arch]) : Platform.WINDOWS.createTarget(["nsis"], Arch.x64),
+    targets: mac ? Platform.MAC.createTarget([target], Arch[arch]) : Platform.WINDOWS.createTarget([target], Arch.x64),
     publish: "never",
   });
 }

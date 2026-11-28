@@ -9,6 +9,7 @@ import {
 } from "@/lib/ai-catalog";
 import { getDefaultAiConfig } from "@/lib/ai-config";
 import { fetchModelProvider } from "@/lib/model-fetch";
+import { getSiteProduct } from "@/lib/site-product";
 import { prepareOpenAiChatBody } from "@/lib/openai-gateway";
 
 import { isKimiK3Model, KIMI_REASONING_EFFORTS, KIMI_SHARED_KEY_EFFORTS, prepareKimiChatBody } from "../../../../../../shared/kimi";
@@ -232,7 +233,7 @@ export async function POST(request: Request) {
     body: JSON.stringify(
       provider === "anthropic" ? toAnthropic(effectiveBody) : upstreamBody,
     ),
-  }, 90_000);
+  }, 90_000, getSiteProduct());
   mark("upstreamHeaders");
   // One line per request so a slow answer can be attributed to a stage. No
   // user identifier, prompt text or key material is logged.

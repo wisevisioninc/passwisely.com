@@ -21,7 +21,7 @@ PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build -- -
 PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build -- --platform win --arch x64
 ```
 
-构建产物写入 `release/passexam/`。macOS 包使用本地临时签名，Windows 生成 NSIS 安装程序。应用先验证服务端发布的产品标识，再进行登录或传输。已下载匹配版本和架构的 Electron ZIP 时，可用 `PASSEXAM_ELECTRON_DIST` 指定存放目录。只需检查编译时，运行 `npm run passexam:stage`。
+构建产物写入 `release/passexam/`。macOS 默认生成带临时签名的 DMG 安装包，需要 ZIP 时可加 `--target zip`。Windows 生成 NSIS 安装程序。应用先验证服务端发布的产品标识，再进行登录或传输。已下载匹配版本和架构的 Electron ZIP 时，可用 `PASSEXAM_ELECTRON_DIST` 指定存放目录。只需检查编译时，运行 `npm run passexam:stage`。
 
 ## 独立部署 PassExam 服务端
 
@@ -33,7 +33,7 @@ PassExam 使用 `https://passwisely.com/passexam`、独立部署目录和独立 
 - `PASSEXAM_SUPABASE_URL` 和服务端专用 `PASSEXAM_SUPABASE_SECRET_KEY` 指向现有 Supabase 项目。项目密钥保存在部署环境，PassExam 服务端通过允许列表访问自己的表和 RPC。
 - `PASSEXAM_RESEND_API_KEY` 和 `PASSEXAM_PASSWORD_RESET_FROM` 用于找回密码邮件。发件地址必须由邮件服务验证。
 - 生产环境配置 `PASSEXAM_AUTH_CLIENT_IP_HEADER`，使用代理强制覆盖的单值客户端 IP 请求头启用每来源认证限速。例如在 PassExam 的 Nginx 站点设置 `proxy_set_header X-Real-IP $remote_addr` 并使用 `X-Real-IP`。
-- `PASSEXAM_AI_DEFAULT_PROVIDER`、`PASSEXAM_AI_DEFAULT_MODEL` 和该模型服务的独立密钥。模型须支持图片输入，模型密钥变量采用 `PASSEXAM_` 前缀。
+- Kimi 视觉配置使用 `PASSEXAM_AI_DEFAULT_PROVIDER=kimi`、`PASSEXAM_AI_DEFAULT_MODEL=kimi-k3.1-pro` 和服务端 `PASSEXAM_KIMI_API_KEY`。PassExam 直接请求 Moonshot。同一密钥的两个产品共用供应商账户的额度和计费。
 - 可将现有商户凭证配置到 `PASSEXAM_ALIPAY_*` 和 `PASSEXAM_WECHAT_PAY_*`。支付回调位于 `/passexam/api/payments/alipay/notify` 和 `/passexam/api/payments/wechat/notify`。
 
 ```sh

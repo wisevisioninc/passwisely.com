@@ -33,11 +33,11 @@ test("unselected Kimi models retain their own request contract", () => {
   assert.equal(prepareKimiChatBody(body), body);
 });
 
-function app({ streaming = false } = {}) {
+function app({ streaming = false, product = "passwisely" } = {}) {
   const requests = [], debits = [], usage = [];
   const config = { provider: "kimi", model: KIMI_DEFAULT_MODEL, apiKey: "synthetic-key", origin: "https://api.example.invalid/v1/chat/completions" };
   const mocks = {
-    "cloudflare:workers": { env: {} },
+    "cloudflare:workers": { env: { SITE_PRODUCT: product } },
     "../../shared/sse.mjs": sse,
     "@/lib/auth": { getApiUser: async () => ({ id: "synthetic-user" }), getApiUserId: async () => "synthetic-user", jsonError: (message, status) => Response.json({ error: message }, { status }) },
     "@/lib/ai-config": { getDefaultAiConfig: async () => config },
@@ -46,8 +46,8 @@ function app({ streaming = false } = {}) {
       adminRest: async (name, init) => init?.method === "POST" ? [{ ...JSON.parse(init.body), id: "synthetic-row" }] : [],
     },
     "@/lib/admin-data": { recordUsage: async value => usage.push(value) },
-    "@/lib/model-fetch": { fetchModelProvider: async (provider, origin, init) => {
-      const body = JSON.parse(init.body); requests.push({ provider, origin, body });
+    "@/lib/model-fetch": { fetchModelProvider: async (provider, origin, init, _budget, product) => {
+      const body = JSON.parse(init.body); requests.push({ provider, origin, body, product });
       const result = { model: body.model, choices: [{ message: { content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 } };
       if (!streaming) return Response.json(result);
       return new Response(new ReadableStream({ start(c) {
@@ -61,6 +61,7 @@ function app({ streaming = false } = {}) {
   mocks["@/lib/ai-catalog"] = load(source("../lib/ai-catalog.ts"));
   mocks["@/lib/openai-gateway"] = load(source("../lib/openai-gateway.ts"));
   mocks["@/lib/chat-stream"] = load(source("../lib/chat-stream.ts"));
+  mocks["@/lib/site-product"] = load(source("../lib/site-product.ts"));
   return { config, requests, debits, usage, chat: load(source("../app/api/ai/chat/completions/route.ts")).POST, resume: load(source("../app/api/resume/agents/route.ts")).POST };
 }
 
@@ -75,6 +76,15 @@ for (const streaming of [false, true]) test(`shared ${streaming ? "streaming" : 
   assert.equal(body.temperature, undefined); assert.equal(body.thinking, undefined); assert.equal(body.stream, streaming);
   assert.equal(f.debits.length, 1); assert.ok(f.debits[0].p_cost > 1, "new Pro must not fall into fixed one-credit billing");
   assert.equal(f.usage.length, 1); assert.equal(f.usage[0].model, KIMI_DEFAULT_MODEL); assert.equal(f.usage[0].credits, f.debits[0].p_cost);
+});
+
+test("the PassExam chat handler selects its own model transport", async () => {
+  const f = app({ product: "passexam" });
+  const response = await f.chat(new Request("https://passwisely.com/passexam/api/ai/chat/completions", {
+    method: "POST", body: JSON.stringify({ messages: [{ role: "user", content: "Synthetic question" }] }),
+  }));
+  assert.equal(response.status, 200);
+  assert.equal(f.requests[0].product, "passexam");
 });
 
 test("personal-key Pro request is allowlisted, normalized and never charged shared credits", async () => {

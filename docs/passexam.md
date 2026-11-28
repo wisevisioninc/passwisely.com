@@ -1,12 +1,12 @@
 # PassExam
 
-PassExam 使用自己的账号和 macOS 应用。未登录时打开应用，会显示 PassExam 登录与注册窗口。登录成功后窗口隐藏，应用继续在菜单栏后台运行。已授予 macOS 屏幕录制权限时，登录成功或重新打开已登录的应用会开始采集主显示器。菜单栏可查看结果、结束采集或在确认上传用途后选择其他显示器，也提供录屏权限设置入口。
+PassExam 提供 macOS 和 Windows 客户端，可从官网或控制台的「下载应用」标签页下载。未登录时，客户端显示登录与注册窗口。登录成功后应用继续在 macOS 菜单栏或 Windows 系统托盘运行。采集期间可查看结果、结束采集或在确认上传用途后选择其他显示器。macOS 菜单还提供屏幕录制权限设置入口。
 
 采集开始后立即截图，后续两次采集至少相隔 60 秒。同一时间只处理一张截图。PassExam 服务端提取题目、生成答案并保存到当前账号，结果显示在 PassExam 网站控制台。菜单栏持续显示采集状态。遇到临时网络错误时，会在下一次采集时尝试上传新截图。练习结束时选择「结束本次采集」。锁屏、休眠、退出、登出或所选显示器断开也会结束采集。
 
 ## 账号、支付与题目
 
-在 PassExam 网站或桌面端创建 PassExam 账号，然后在另一端使用同一个账号。网页控制台每次读取 30 条题目和参考答案，可继续加载更早记录。保持该面板打开并可见时，控制台约每 30 秒检查一次新结果，也可以手动刷新。
+在 PassExam 网站或桌面端创建 PassExam 账号，然后在另一端使用同一个账号。控制台的「题目与答案」标签页每次读取 30 条题目和参考答案，可继续加载更早记录。保持该标签页打开并可见时，控制台约每 30 秒检查一次新结果，也可以手动刷新。
 
 两个产品可共用同一个 Supabase 项目。PassExam 的账号、登录会话、积分账本、订单及题目使用 `passexam_` 专属表。同一个邮箱可以在两个产品分别注册并设置不同密码。站点使用各自的认证 Cookie，桌面端按 PassExam API 地址保存登录会话。控制台沿用 PassWisely 的套餐和支付宝、微信收款流程。新 PassExam 订单使用 `PE` 前缀，回调在 PassExam 域名核验并入账。
 
@@ -16,10 +16,12 @@ PassExam 使用自己的账号和 macOS 应用。未登录时打开应用，会�
 
 ```sh
 npm ci
-PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build
+PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build -- --platform mac --arch arm64
+PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build -- --platform mac --arch x64
+PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build -- --platform win --arch x64
 ```
 
-构建产物写入 `release/passexam/`，采用本地临时签名。应用先验证服务端发布的产品标识，再进行登录或传输。已下载匹配版本和架构的 Electron ZIP 时，可用 `PASSEXAM_ELECTRON_DIST` 指定存放目录。只需检查编译时，运行 `npm run passexam:stage`。
+构建产物写入 `release/passexam/`。macOS 包使用本地临时签名，Windows 生成 NSIS 安装程序。应用先验证服务端发布的产品标识，再进行登录或传输。已下载匹配版本和架构的 Electron ZIP 时，可用 `PASSEXAM_ELECTRON_DIST` 指定存放目录。只需检查编译时，运行 `npm run passexam:stage`。
 
 ## 独立部署 PassExam 服务端
 
@@ -41,6 +43,8 @@ pnpm run start:passexam
 ```
 
 构建脚本设置 `/passexam` 基础路径。启动脚本用 `SITE_PRODUCT=passexam` 运行独立实例，默认监听 `127.0.0.1:3014`。在 HTTPS 站点仅代理精确路径 `/passexam` 和前缀 `/passexam/`，将完整 URI 传给 Worker，并仅转发 PassExam 的 `pe_access` 会话 Cookie。PassWisely 的网站启用脚本面向它自己的部署。
+
+下载地址由 [PassExam Nginx 下载配置](../website/nginx/passexam-downloads.conf) 提供。将已校验的安装包写入单独的下载版本目录，按配置中的文件名发布，再切换 `/srv/passexam-downloads/current`。在 PassExam 的 Nginx 路径配置中载入下载配置。
 
 - `GET /passexam/api/passexam/product` 提供 PassExam 客户端校验服务端产品用的公开标识。
 - `POST /passexam/api/desktop/passexam` 接收不超过 6 MiB 的 PNG 或 JPEG，使用 PassExam 桌面会话和独立积分账本。

@@ -8,6 +8,7 @@ import { DeferredViewBoundary } from "./DeferredViewBoundary";
 // Dashboard styles eager so its server-rendered shell never flashes unstyled.
 import "./dashboard/dashboard.css";
 import { LandingPage } from "./LandingPage";
+import { PassExamDownloads } from "./PassExamDownloads";
 import { CREDIT_PACKS, TRIAL_CREDITS, isCheckoutProvider, type CreditPackId, type PaymentProvider } from "../lib/payments/catalog";
 
 // These views are only needed after navigation or starting a QR checkout.
@@ -131,9 +132,10 @@ function Logo({ product }: { product: SiteProduct }) {
 }
 
 function PassExamLanding({
-  locale, signedIn, onLocale, onAccount, onRegister,
+  locale, basePath, signedIn, onLocale, onAccount, onRegister,
 }: {
   locale: Locale;
+  basePath: string;
   signedIn: boolean;
   onLocale: (locale: Locale) => void;
   onAccount: () => void;
@@ -159,6 +161,7 @@ function PassExamLanding({
           <button type="button" className="button button-secondary" onClick={onRegister}>{zh ? "注册 PassExam 账户" : "Create a PassExam account"}</button>
         </>}
       </div>
+      <PassExamDownloads locale={locale} basePath={basePath} />
     </section>
   </main>;
 }
@@ -551,6 +554,7 @@ export function PassWiselySite({
         onUnauthorized={dashboardUnauthorized}
         refreshRevision={dashboardRefreshRevision}
       /></Suspense></DeferredViewBoundary> : passExam ? <PassExamLanding
+        basePath={basePath}
         locale={locale}
         signedIn={Boolean(user)}
         onLocale={chooseLocale}

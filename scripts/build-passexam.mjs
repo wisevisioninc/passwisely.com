@@ -3,15 +3,29 @@ import { copyFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = path.join(root, "electron", "passexam");
 const appDir = path.join(root, "dist-electron", "passexam");
-const stageOnly = process.argv[2] === "--stage";
+const { values: options } = parseArgs({ options: {
+  stage: { type: "boolean" },
+  platform: { type: "string" },
+  arch: { type: "string" },
+} });
+const stageOnly = options.stage ?? false;
+const platform = options.platform ?? (process.platform === "win32" ? "win" : "mac");
+const arch = options.arch ?? (platform === "win" ? "x64" : process.arch);
 const configuredApiBase = process.env.PASSEXAM_API_URL;
 
-if (!stageOnly && process.platform !== "darwin") {
+if (platform !== "mac" && platform !== "win") {
+  throw new Error("Pass --platform mac or --platform win.");
+}
+if (!stageOnly && (arch !== "x64" && (platform !== "mac" || arch !== "arm64"))) {
+  throw new Error("Choose x64 or arm64 for macOS, or x64 for Windows.");
+}
+if (!stageOnly && platform === "mac" && process.platform !== "darwin") {
   throw new Error("Build the PassExam macOS app on a Mac.");
 }
 if (!stageOnly && !configuredApiBase?.trim()) {
@@ -45,7 +59,8 @@ writeFileSync(path.join(appDir, "package.json"), JSON.stringify({
 }, null, 2) + "\n");
 
 if (!stageOnly) {
-  const { build, Platform } = require("electron-builder");
+  const { Arch, build, Platform } = require("electron-builder");
+  const mac = platform === "mac";
   await build({
     projectDir: appDir,
     config: {
@@ -55,21 +70,34 @@ if (!stageOnly) {
       electronVersion: require("electron/package.json").version,
       ...(process.env.PASSEXAM_ELECTRON_DIST ? { electronDist: process.env.PASSEXAM_ELECTRON_DIST } : {}),
       npmRebuild: false,
-      afterPack: ({ appOutDir }) => {
-        const bundle = path.join(appOutDir, "PassExam.app");
-        execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", bundle]);
-        execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
-      },
-      mac: {
-        category: "public.app-category.education",
-        identity: null,
-        notarize: false,
-        extendInfo: {
-          NSScreenCaptureUsageDescription: "PassExam captures the display you select during a practice session.",
+      ...(mac ? {
+        afterPack: ({ appOutDir }) => {
+          const bundle = path.join(appOutDir, "PassExam.app");
+          execFileSync("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", bundle]);
+          execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", bundle]);
         },
-      },
+        mac: {
+          artifactName: "${productName}-${version}-${arch}-mac.${ext}",
+          category: "public.app-category.education",
+          identity: null,
+          notarize: false,
+          extendInfo: {
+            NSScreenCaptureUsageDescription: "PassExam captures the display you select during a practice session.",
+          },
+        },
+      } : {
+        win: {
+          artifactName: "${productName}-${version}-${arch}-win.${ext}",
+          signAndEditExecutable: false,
+        },
+        nsis: {
+          oneClick: false,
+          perMachine: false,
+          allowToChangeInstallationDirectory: true,
+        },
+      }),
     },
-    targets: Platform.MAC.createTarget(["zip"]),
+    targets: mac ? Platform.MAC.createTarget(["zip"], Arch[arch]) : Platform.WINDOWS.createTarget(["nsis"], Arch.x64),
     publish: "never",
   });
 }

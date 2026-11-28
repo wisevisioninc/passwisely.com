@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
 import type { AccountUser } from "@/lib/auth";
 import type { SiteProduct } from "@/lib/site-product";
 import type { AccountUsageReport } from "../../../shared/account-usage";
 import { CREDIT_PACKS, type CreditPackId } from "../../lib/payments/catalog";
 import { DOWNLOAD_ARTIFACTS, type DownloadPlatform } from "../../lib/downloads";
+import { PassExamDownloads } from "../PassExamDownloads";
 import { PassExamResults } from "./PassExamResults";
 
 export interface DashboardProps {
@@ -154,10 +155,17 @@ export function Dashboard(props: DashboardProps) {
   useEffect(() => {
     const hashChanged = () => {
       const hash = window.location.hash.slice(1);
-      selectSection(["usage", "billing", passExam ? "passexam" : "downloads"].includes(hash) ? hash : "dashboard-overview");
+      if (passExam && hash === "dashboard-main") return;
+      const sections = passExam ? ["passexam", "usage", "billing", "downloads"] : ["usage", "billing", "downloads"];
+      selectSection(sections.includes(hash) ? hash : "dashboard-overview");
     };
-    hashChanged(); window.addEventListener("hashchange", hashChanged);
-    return () => window.removeEventListener("hashchange", hashChanged);
+    hashChanged();
+    window.addEventListener("hashchange", hashChanged);
+    if (passExam) window.addEventListener("popstate", hashChanged);
+    return () => {
+      window.removeEventListener("hashchange", hashChanged);
+      if (passExam) window.removeEventListener("popstate", hashChanged);
+    };
   }, [passExam, selectSection]);
   const format = useMemo(() => new Intl.NumberFormat(zh ? "zh-CN" : "en-US"), [zh]);
   const dateTime = (value: string) => new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
@@ -191,50 +199,71 @@ export function Dashboard(props: DashboardProps) {
   }
   const nav: Array<{ id: string; icon: IconName; label: string }> = [
     { id: "dashboard-overview", icon: "grid", label: zh ? "概览" : "Overview" },
+    { id: "passexam", icon: "book", label: zh ? "题目与答案" : "Questions & answers" },
     { id: "usage", icon: "chart", label: zh ? "使用量" : "Usage" },
-    { id: "passexam", icon: "book", label: zh ? "PassExam 题目" : "PassExam questions" },
     { id: "billing", icon: "wallet", label: zh ? "积分与套餐" : "Credits & plans" },
     { id: "downloads", icon: "download", label: zh ? "下载应用" : "Downloads" },
   ];
-  const productNav = nav.filter(item => item.id !== (passExam ? "downloads" : "passexam"));
-  return <div className="pd-app">
-    <a href="#dashboard-main" className="pd-skip">{zh ? "跳到主要内容" : "Skip to content"}</a>
-    <aside className="pd-sidebar" aria-label={zh ? "工作台导航" : "Workspace navigation"}>
-      <Link className="pd-brand" href="/">{!passExam && <img src="/passwisely-logo.png" alt="" width="38" height="38"/>}<span>{productName}<small>YOUR PREPARATION SPACE</small></span></Link>
-      <span className="pd-nav-label">WORKSPACE</span>
-      <nav>{productNav.map(item => <a href={`#${item.id}`} key={item.id} aria-current={section === item.id ? "location" : undefined} onClick={() => selectSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}</a>)}</nav>
-      <div className="pd-sidebar-bottom"><Link href="/" className="pd-home-link">{zh ? "回到官网" : "Back to website"}<Icon name="external" size={14}/></Link><button className="pd-account" aria-label={zh ? "我的账户与安全" : "My account and security"} onClick={onAccount} disabled={logoutBusy} type="button"><span className="pd-avatar">{data ? data.user.email.slice(0, 1).toUpperCase() : "P"}</span><span><strong>{zh ? "我的账户" : "My account"}</strong><small>{data ? data.user.email : zh ? "账户与安全" : "Account & security"}</small></span><Icon name="arrow" size={15}/></button><button className="pd-logout" onClick={() => void logout()} disabled={logoutBusy} type="button"><Icon name="logout" size={16}/>{logoutBusy ? zh ? "正在退出…" : "Signing out…" : zh ? "退出登录" : "Sign out"}</button>{logoutError && <p className="pd-sidebar-error" role="alert">{zh ? "退出失败，请重试。" : "Could not sign out. Please retry."}</p>}</div>
-    </aside>
-    <main className="pd-main" id="dashboard-main">
-      <header className="pd-topbar"><div className="pd-breadcrumb">WORKSPACE <span>/</span> <strong>Dashboard</strong></div><div className="pd-top-actions"><div className="pd-locale" aria-label={zh ? "语言" : "Language"}><button onClick={() => onLocale("zh")} aria-pressed={zh} type="button">中</button><span>/</span><button onClick={() => onLocale("en")} aria-pressed={!zh} type="button">EN</button></div><span className="pd-private"><Icon name="check" size={13}/>{zh ? "仅你可见" : "Private to you"}</span></div></header>
-      <section className="pd-page-heading" id="dashboard-overview"><div><span className="pd-eyebrow">YOUR DASHBOARD</span><h1>{zh ? "为下一次，从容准备。" : "Make your next move count."}</h1><p>{zh ? "你的使用量、积分与工具，都在这里。" : "Your activity, credits, and tools. All in one place."}</p></div><div className="pd-period-controls"><div className="pd-period" aria-label={zh ? "统计期间" : "Usage period"}>{([7, 30] as const).map(value => <button type="button" key={value} aria-pressed={days === value} onClick={() => setDays(value)}>{zh ? `${value} 天` : `${value} days`}</button>)}</div><button className="pd-refresh" disabled={loading || logoutBusy} type="button" onClick={() => setRefresh(value => value + 1)} aria-label={zh ? "刷新使用量" : "Refresh usage"} title={zh ? "刷新使用量" : "Refresh usage"}><Icon name="refresh" size={17}/></button></div></section>
+  const productNav = passExam ? nav : nav.filter(item => item.id !== "passexam");
+  const showOverview = !passExam || section === "dashboard-overview";
+  const showUsage = !passExam || section === "usage";
+  const openPassExamTab = (id: string) => {
+    selectSection(id);
+    const hash = `#${id}`;
+    if (window.location.hash !== hash) window.history.pushState(window.history.state, "", hash);
+    document.getElementById(`pd-tab-${id}`)?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  };
+  function navigatePassExamTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const last = productNav.length - 1;
+    let next: number;
+    switch (event.key) {
+      case "ArrowLeft":
+      case "ArrowUp": next = index === 0 ? last : index - 1; break;
+      case "ArrowRight":
+      case "ArrowDown": next = index === last ? 0 : index + 1; break;
+      case "Home": next = 0; break;
+      case "End": next = last; break;
+      default: return;
+    }
+    event.preventDefault();
+    openPassExamTab(productNav[next].id);
+  }
+  function openSectionLink(event: MouseEvent<HTMLAnchorElement>, id: string) {
+    if (passExam && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      openPassExamTab(id);
+    } else if (!passExam) {
+      selectSection(id);
+    }
+  }
+  const activity = <>
+      <section className="pd-page-heading" id={passExam && showUsage ? undefined : "dashboard-overview"}><div><span className="pd-eyebrow">YOUR DASHBOARD</span><h1>{passExam && showUsage ? (zh ? "使用量" : "Usage") : (zh ? "为下一次，从容准备。" : "Make your next move count.")}</h1><p>{passExam && showUsage ? (zh ? "查看 AI 请求、Tokens 与积分消耗。" : "Review AI requests, tokens, and credit usage.") : (zh ? "你的使用量、积分与工具，都在这里。" : "Your activity, credits, and tools. All in one place.")}</p></div><div className="pd-period-controls"><div className="pd-period" aria-label={zh ? "统计期间" : "Usage period"}>{([7, 30] as const).map(value => <button type="button" key={value} aria-pressed={days === value} onClick={() => setDays(value)}>{zh ? `${value} 天` : `${value} days`}</button>)}</div><button className="pd-refresh" disabled={loading || logoutBusy} type="button" onClick={() => setRefresh(value => value + 1)} aria-label={zh ? "刷新使用量" : "Refresh usage"} title={zh ? "刷新使用量" : "Refresh usage"}><Icon name="refresh" size={17}/></button></div></section>
       <div aria-busy={loading} className="pd-data-region">
         {loading && <div className="pd-loading" role="status"><div className="pd-skeleton-metrics">{[0, 1, 2].map(value => <div key={value}><i/><b/><i/></div>)}</div><div className="pd-skeleton-chart"/><span>{zh ? "正在读取你的使用量…" : "Loading your usage…"}</span></div>}
         {error && <section className="pd-error" role="alert"><span className="pd-error-icon"><Icon name="chart" size={28}/></span><h2>{zh ? "使用量暂时无法加载" : "Your usage could not be loaded"}</h2><p>{zh ? "请稍后重试。此状态不代表你的使用量或积分为零。" : "Please try again. Your usage and credit balance are not zeroed by this error."}</p><button type="button" className="pd-button pd-button-gold" onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" size={15}/>{zh ? "重新加载" : "Try again"}</button></section>}
         {data && !loading && <>
+          {showOverview && <>
           <div className="pd-metric-grid"><article className="pd-metric"><div><span>{zh ? "已记录请求" : "Recorded requests"}</span><Icon name="chart"/></div><strong>{format.format(data.summary.recordedRequests)}<small>{zh ? "次" : "requests"}</small></strong><p>{zh ? "来自已有的 AI 使用事件" : "From recorded AI usage events"}</p></article><article className="pd-metric"><div><span>{zh ? "已上报 Tokens" : "Reported tokens"}</span><Icon name="token"/></div><strong>{format.format(data.summary.totalTokens)}<small>tokens</small></strong><p>{zh ? "输入" : "Input"} {format.format(data.summary.promptTokens)} <i/> {zh ? "输出" : "Output"} {format.format(data.summary.completionTokens)}</p></article><article className="pd-metric"><div><span>{zh ? "净消耗积分" : "Net credits used"}</span><Icon name="wallet"/></div><strong>{format.format(data.summary.netCreditsUsed)}<small>{zh ? "积分" : "credits"}</small></strong><p>{zh ? "扣除" : "Debited"} {format.format(data.summary.creditsDebited)} <i/> {zh ? "退回" : "Refunded"} {format.format(data.summary.creditsRefunded)}</p></article></div>
-          <div className="pd-overview-grid"><DailyChart report={data} locale={locale} metric={metric} onMetric={setMetric}/><aside className="pd-credit-card" aria-labelledby="pd-credit-title"><div className="pd-credit-heading"><span className="pd-eyebrow">READY WHEN YOU ARE</span><Icon name="wallet" size={23}/></div><h2 id="pd-credit-title">{zh ? "可用积分" : "Available credits"}</h2><strong className="pd-credit-balance">{format.format(data.user.creditBalance.balance)}<small>{zh ? "积分" : "credits"}</small></strong><div className="pd-credit-breakdown"><div><span>{zh ? "永久积分" : "Permanent"}</span><strong>{format.format(data.user.creditBalance.permanentBalance)}</strong></div><div><span>{zh ? "限期积分" : "Expiring"}</span><strong>{format.format(data.user.creditBalance.expiringBalance)}</strong></div></div><p className="pd-credit-expiry"><Icon name="clock" size={14}/>{data.user.creditBalance.nextExpiry ? <span>{zh ? "最近到期" : "Next expiry"}<br/><time dateTime={data.user.creditBalance.nextExpiry}>{dateTime(data.user.creditBalance.nextExpiry)} UTC</time></span> : <span>{zh ? "当前没有即将到期的积分" : "No credits scheduled to expire"}</span>}</p><a className="pd-button pd-button-gold" href="#billing" onClick={() => setSection("billing")}>{zh ? "补充准备的底气" : "Add credits"}<Icon name="arrow" size={17}/></a><small className="pd-credit-note">{zh ? "手动续购，自主掌握节奏" : "Manual renewal. Your pace, your choice."}</small></aside></div>
+          <div className="pd-overview-grid">{!passExam && <DailyChart report={data} locale={locale} metric={metric} onMetric={setMetric}/>}<aside className="pd-credit-card" aria-labelledby="pd-credit-title"><div className="pd-credit-heading"><span className="pd-eyebrow">READY WHEN YOU ARE</span><Icon name="wallet" size={23}/></div><h2 id="pd-credit-title">{zh ? "可用积分" : "Available credits"}</h2><strong className="pd-credit-balance">{format.format(data.user.creditBalance.balance)}<small>{zh ? "积分" : "credits"}</small></strong><div className="pd-credit-breakdown"><div><span>{zh ? "永久积分" : "Permanent"}</span><strong>{format.format(data.user.creditBalance.permanentBalance)}</strong></div><div><span>{zh ? "限期积分" : "Expiring"}</span><strong>{format.format(data.user.creditBalance.expiringBalance)}</strong></div></div><p className="pd-credit-expiry"><Icon name="clock" size={14}/>{data.user.creditBalance.nextExpiry ? <span>{zh ? "最近到期" : "Next expiry"}<br/><time dateTime={data.user.creditBalance.nextExpiry}>{dateTime(data.user.creditBalance.nextExpiry)} UTC</time></span> : <span>{zh ? "当前没有即将到期的积分" : "No credits scheduled to expire"}</span>}</p><a className="pd-button pd-button-gold" href="#billing" onClick={event => openSectionLink(event, "billing")}>{zh ? "补充准备的底气" : "Add credits"}<Icon name="arrow" size={17}/></a><small className="pd-credit-note">{zh ? "手动续购，自主掌握节奏" : "Manual renewal. Your pace, your choice."}</small></aside></div>
+          </>}
+          {showUsage && <>
+          {passExam && <DailyChart report={data} locale={locale} metric={metric} onMetric={setMetric}/>}
           <section className="pd-card pd-usage-card" id="usage" aria-labelledby="pd-usage-title"><div className="pd-card-heading"><div><span className="pd-eyebrow">USAGE HISTORY</span><h2 id="pd-usage-title">{zh ? "使用记录" : "Usage history"}</h2></div><span className="pd-subtle">{zh ? "最近发生优先 · UTC" : "Newest first · UTC"}</span></div><p className="pd-period-caption"><time dateTime={data.period.from}>{dateTime(data.period.from)}</time> — <time dateTime={data.period.to}>{dateTime(data.period.to)}</time> UTC</p>
-            {data.recent.items.length ? <div className="pd-table-scroll"><table className="pd-usage-table"><caption className="pd-sr-only">{zh ? "账户 AI 使用事件；事件积分不代表账单扣款" : "Account AI usage events. Recorded credits are not billing debits."}</caption><thead><tr><th scope="col">{zh ? "操作 / 模型" : "Action / model"}</th><th scope="col">{zh ? "服务商" : "Provider"}</th><th scope="col">{zh ? "输入 / 输出 Tokens" : "Input / output tokens"}</th><th scope="col">{zh ? "事件记录积分" : "Recorded credits"}</th><th scope="col">{zh ? "时间（UTC）" : "Time (UTC)"}</th></tr></thead><tbody>{data.recent.items.map(item => <tr key={item.id}><td><strong>{item.action}</strong><span>{item.model ?? (zh ? "未上报模型" : "Model not reported")}</span></td><td>{item.provider ?? (zh ? "未上报" : "Not reported")}</td><td><strong>{format.format(item.totalTokens)}</strong><span>{format.format(item.promptTokens)} / {format.format(item.completionTokens)}</span></td><td>{format.format(item.recordedCredits)}</td><td><time dateTime={item.createdAt}>{dateTime(item.createdAt)}</time></td></tr>)}</tbody></table></div> : <div className="pd-empty"><span><Icon name="chart" size={25}/></span><h3>{zh ? "你的下一次准备，从这里开始。" : "Your next preparation starts here."}</h3><p>{zh ? "该期间暂无已记录的 AI 请求。使用桌面应用后，已记录的活动会显示在这里。" : "No AI requests recorded in this period. Recorded desktop activity will appear here."}</p>{!passExam && <a href="#downloads" onClick={() => setSection("downloads")}>{zh ? "下载桌面应用" : "Get the desktop app"}<Icon name="arrow" size={16}/></a>}</div>}
+            {data.recent.items.length ? <div className="pd-table-scroll"><table className="pd-usage-table"><caption className="pd-sr-only">{zh ? "账户 AI 使用事件；事件积分不代表账单扣款" : "Account AI usage events. Recorded credits are not billing debits."}</caption><thead><tr><th scope="col">{zh ? "操作 / 模型" : "Action / model"}</th><th scope="col">{zh ? "服务商" : "Provider"}</th><th scope="col">{zh ? "输入 / 输出 Tokens" : "Input / output tokens"}</th><th scope="col">{zh ? "事件记录积分" : "Recorded credits"}</th><th scope="col">{zh ? "时间（UTC）" : "Time (UTC)"}</th></tr></thead><tbody>{data.recent.items.map(item => <tr key={item.id}><td><strong>{item.action}</strong><span>{item.model ?? (zh ? "未上报模型" : "Model not reported")}</span></td><td>{item.provider ?? (zh ? "未上报" : "Not reported")}</td><td><strong>{format.format(item.totalTokens)}</strong><span>{format.format(item.promptTokens)} / {format.format(item.completionTokens)}</span></td><td>{format.format(item.recordedCredits)}</td><td><time dateTime={item.createdAt}>{dateTime(item.createdAt)}</time></td></tr>)}</tbody></table></div> : <div className="pd-empty"><span><Icon name="chart" size={25}/></span><h3>{zh ? "你的下一次准备，从这里开始。" : "Your next preparation starts here."}</h3><p>{zh ? "该期间暂无已记录的 AI 请求。使用桌面应用后，已记录的活动会显示在这里。" : "No AI requests recorded in this period. Recorded desktop activity will appear here."}</p><a href="#downloads" onClick={event => openSectionLink(event, "downloads")}>{zh ? "下载桌面应用" : "Get the desktop app"}<Icon name="arrow" size={16}/></a></div>}
             {pageError && <p className="pd-inline-error" role="alert">{zh ? "更多记录加载失败，请重试；也可刷新统计重新开始。" : "Could not load more records. Retry, or refresh usage to start again."}</p>}
             {data.recent.nextCursor && <div className="pd-pagination"><span>{zh ? `已显示 ${format.format(data.recent.items.length)} 条` : `${format.format(data.recent.items.length)} records shown`}</span><button type="button" disabled={pageBusy || logoutBusy} onClick={() => void nextPage()}>{pageBusy ? zh ? "正在加载…" : "Loading…" : pageError ? zh ? "重试加载" : "Retry" : zh ? "加载更多" : "Load more"}<Icon name="arrow" size={15}/></button></div>}
           </section>
           <details className="pd-coverage"><summary><span className="pd-info-mark">i</span>{zh ? "这些数字包含什么？" : "What do these numbers include?"}<span>+</span></summary><div><p>{zh ? "请求数来自已记录的 AI 使用事件，并非每次点击或所有请求尝试。Tokens 仅包含服务商已上报的用量；未上报的用量无法从这里推断。" : "Requests count recorded AI usage events, not every click or attempted request. Tokens only include usage reported by providers; unreported usage cannot be inferred here."}</p><p>{zh ? "净消耗积分按积分账本的扣除减退回计算。明细中的“事件记录积分”是事件元数据，不能与实际账单划等号。客户端直连自有 Key 的请求（BYOK）可能未进入此统计。" : "Net credits use ledger debits minus refunds. Recorded credits on individual events are metadata, not a billing statement. Requests sent directly using your own key (BYOK) may not appear here."}</p><p>{zh ? "当前尚未统计音频时长、ASR 分钟数或识别准确率；这些项目没有被计为零。" : "Audio duration, ASR minutes, and recognition accuracy are not currently measured. These are unavailable, not zero."}</p></div></details>
+          </>}
         </>}
       </div>
-      {passExam && <PassExamResults
-        key={logoutBusy ? "signing-out" : passExamAccountId}
-        basePath={basePath}
-        locale={locale}
-        accountId={passExamAccountId}
-        active={section === "passexam" && !logoutBusy}
-        accountLoading={loading}
-        onOpen={() => selectSection("passexam")}
-        onRetryAccount={() => setRefresh(value => value + 1)}
-        onUnauthorized={props.onUnauthorized}
-      />}
+  </>;
+  const billing = (
       <section className="pd-billing-section" id="billing" aria-labelledby="pd-billing-title"><div className="pd-section-heading"><div><span className="pd-eyebrow">KEEP YOUR MOMENTUM</span><h2 id="pd-billing-title">{zh ? "按需补充，继续准备。" : "Keep your preparation moving."}</h2></div><span>{zh ? "手动续购 · 无自动扣款" : "Manual renewal · no automatic charges"}</span></div><div className="pd-plans">{(Object.entries(CREDIT_PACKS) as Array<[CreditPackId, typeof CREDIT_PACKS[CreditPackId]]>).map(([id, pack], index) => <article className={`pd-plan${index === 0 ? " pd-plan-featured" : ""}`} key={id}><div className="pd-plan-title"><h3>{zh ? pack.name : pack.nameEn}</h3><span>{format.format(pack.credits)} {zh ? "积分" : "credits"}</span></div><p>{index === 0 ? zh ? "为完整的求职周期留出空间" : "Room for your next interview cycle" : zh ? "为更高频的准备，从容加码" : "More room for a focused preparation routine"}</p><div className="pd-plan-bottom"><strong><small>¥</small>{format.format(pack.amountFen / 100)}<span>{zh ? "/月" : "/month"}</span></strong><button type="button" className={`pd-button ${index === 0 ? "pd-button-gold" : "pd-button-outline"}`} disabled={logoutBusy} onClick={() => onBuy(id)}>{zh ? "购买积分" : "Buy credits"}<Icon name="arrow" size={16}/></button></div><div className="pd-plan-validity"><Icon name="check" size={14}/>{zh ? `每次到账后 ${pack.validityDays} 天到期，独立计算` : `Each purchase expires ${pack.validityDays} days after delivery`}</div></article>)}</div><p className="pd-billing-note">{zh ? "“无限制包”包含 1,000 积分，仍按实际使用扣除。续购不会延长已有积分的有效期；原永久积分保持有效。" : "The Unlimited plan includes 1,000 credits and remains credit based. Repurchasing does not extend existing grants. Permanent credits keep their original validity."}</p></section>
-      {!passExam && <section className="pd-download-section" id="downloads" aria-labelledby="pd-download-title">
+  );
+  const downloads = (
+      <section className="pd-download-section" id="downloads" aria-labelledby="pd-download-title">
         <div className="pd-section-heading"><div><span className="pd-eyebrow">YOUR DESKTOP, READY</span><h2 id="pd-download-title">{zh ? "让工具，就位。" : "Put your tools within reach."}</h2></div></div>
         <div className="pd-downloads">
           {(["mac-arm64", "mac-x64", "windows-x64"] as DownloadPlatform[]).map(platform => {
@@ -254,7 +283,51 @@ export function Dashboard(props: DashboardProps) {
             </article>;
           })}
         </div>
-      </section>}
+      </section>
+  );
+  const panels: Record<string, ReactNode> = {
+    "dashboard-overview": activity,
+    usage: activity,
+    billing,
+    downloads: <section className="pd-download-section" aria-labelledby="pd-passexam-download-title">
+      <div className="pd-section-heading"><h2 id="pd-passexam-download-title">{zh ? "下载 PassExam" : "Download PassExam"}</h2></div>
+      <PassExamDownloads locale={locale} basePath={basePath} />
+    </section>,
+    passexam: (
+      <PassExamResults
+        key={logoutBusy ? "signing-out" : passExamAccountId}
+        basePath={basePath}
+        locale={locale}
+        accountId={passExamAccountId}
+        active={section === "passexam" && !logoutBusy}
+        accountLoading={loading}
+        onBilling={() => openPassExamTab("billing")}
+        onRetryAccount={() => setRefresh(value => value + 1)}
+        onUnauthorized={props.onUnauthorized}
+      />
+    ),
+  };
+  return <div className="pd-app">
+    <a href="#dashboard-main" className="pd-skip">{zh ? "跳到主要内容" : "Skip to content"}</a>
+    <aside className="pd-sidebar" aria-label={zh ? "工作台导航" : "Workspace navigation"}>
+      <Link className="pd-brand" href="/">{!passExam && <img src="/passwisely-logo.png" alt="" width="38" height="38"/>}<span>{productName}<small>YOUR PREPARATION SPACE</small></span></Link>
+      <span className="pd-nav-label">WORKSPACE</span>
+      {passExam ? <div className="pd-tablist" role="tablist" aria-label={zh ? "控制台标签页" : "Dashboard tabs"}>
+        {productNav.map((item, index) => <button type="button" role="tab" key={item.id}
+          id={`pd-tab-${item.id}`} aria-controls={`pd-panel-${item.id}`} aria-selected={section === item.id}
+          tabIndex={section === item.id ? 0 : -1} onClick={() => openPassExamTab(item.id)}
+          onKeyDown={event => navigatePassExamTabs(event, index)}>
+          <Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}
+        </button>)}
+      </div> : <nav>{productNav.map(item => <a href={`#${item.id}`} key={item.id} aria-current={section === item.id ? "location" : undefined} onClick={() => selectSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}</a>)}</nav>}
+      <div className="pd-sidebar-bottom"><Link href="/" className="pd-home-link">{zh ? "回到官网" : "Back to website"}<Icon name="external" size={14}/></Link><button className="pd-account" aria-label={zh ? "我的账户与安全" : "My account and security"} onClick={onAccount} disabled={logoutBusy} type="button"><span className="pd-avatar">{data ? data.user.email.slice(0, 1).toUpperCase() : "P"}</span><span><strong>{zh ? "我的账户" : "My account"}</strong><small>{data ? data.user.email : zh ? "账户与安全" : "Account & security"}</small></span><Icon name="arrow" size={15}/></button><button className="pd-logout" onClick={() => void logout()} disabled={logoutBusy} type="button"><Icon name="logout" size={16}/>{logoutBusy ? zh ? "正在退出…" : "Signing out…" : zh ? "退出登录" : "Sign out"}</button>{logoutError && <p className="pd-sidebar-error" role="alert">{zh ? "退出失败，请重试。" : "Could not sign out. Please retry."}</p>}</div>
+    </aside>
+    <main className="pd-main" id="dashboard-main" tabIndex={passExam ? -1 : undefined}>
+      <header className="pd-topbar"><div className="pd-breadcrumb">WORKSPACE <span>/</span> <strong>{passExam ? productNav.find(item => item.id === section)?.label : "Dashboard"}</strong></div><div className="pd-top-actions"><div className="pd-locale" aria-label={zh ? "语言" : "Language"}><button onClick={() => onLocale("zh")} aria-pressed={zh} type="button">中</button><span>/</span><button onClick={() => onLocale("en")} aria-pressed={!zh} type="button">EN</button></div><span className="pd-private"><Icon name="check" size={13}/>{zh ? "仅你可见" : "Private to you"}</span></div></header>
+      {passExam ? productNav.map(item => <div key={item.id} id={`pd-panel-${item.id}`} role="tabpanel"
+        className="pd-tab-panel" aria-labelledby={`pd-tab-${item.id}`} hidden={section !== item.id} tabIndex={0}>
+        {(item.id === "passexam" || section === item.id) && panels[item.id]}
+      </div>) : <>{activity}{billing}{downloads}</>}
       <footer className="pd-footer"><span>© {new Date().getUTCFullYear()} {productName}</span><span>{zh ? "准备充分，表达从容。" : "Prepared with purpose."}</span></footer>
     </main>
   </div>;

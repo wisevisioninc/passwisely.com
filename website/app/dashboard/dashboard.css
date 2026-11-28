@@ -43,11 +43,12 @@
 .pd-brand > span { display: grid; gap: 4px; font-size: 18px; font-weight: 640; letter-spacing: -.6px; }
 .pd-brand small { color: #77776e; font-size: 7px; font-weight: 500; letter-spacing: 1.15px; }
 .pd-nav-label { margin: 0 15px 14px; color: #77776f; font-size: 9px; font-weight: 600; letter-spacing: 1.5px; }
-.pd-sidebar nav { display: grid; gap: 6px; }
-.pd-sidebar nav a { display: flex; align-items: center; gap: 13px; min-height: 47px; padding: 11px 15px; border: 1px solid transparent; border-radius: 8px; color: #a5a59c; font-size: 13px; }
-.pd-sidebar nav a:hover { color: var(--pd-ink); background: #20201c; }
-.pd-sidebar nav a[aria-current] { color: var(--pd-gold); border-color: #423f27; background: #29271c; }
-.pd-sidebar nav i { width: 5px; height: 5px; margin-left: auto; border-radius: 50%; background: var(--pd-gold); }
+.pd-sidebar nav, .pd-tablist { display: grid; gap: 6px; }
+.pd-sidebar nav a, .pd-tablist button { display: flex; align-items: center; gap: 13px; min-height: 47px; padding: 11px 15px; border: 1px solid transparent; border-radius: 8px; color: #a5a59c; font-size: 13px; }
+.pd-tablist button { background: transparent; text-align: left; }
+.pd-sidebar nav a:hover, .pd-tablist button:hover { color: var(--pd-ink); background: #20201c; }
+.pd-sidebar nav a[aria-current], .pd-tablist button[aria-selected="true"] { color: var(--pd-gold); border-color: #423f27; background: #29271c; }
+.pd-sidebar nav i, .pd-tablist i { width: 5px; height: 5px; margin-left: auto; border-radius: 50%; background: var(--pd-gold); }
 .pd-sidebar-bottom { margin-top: auto; padding-top: 42px; }
 .pd-home-link { display: flex; justify-content: space-between; align-items: center; padding: 13px 15px; color: #8d8d84 !important; font-size: 11px; }
 .pd-home-link:hover { color: var(--pd-ink) !important; }
@@ -176,6 +177,8 @@
 .pd-coverage > div { display: grid; gap: 9px; padding: 0 18px 17px 41px; color: #918e7b; font-size: 10px; line-height: 1.8; }
 
 .pd-passexam { margin-top: 26px; }
+.pd-tab-panel .pd-overview-grid { grid-template-columns: minmax(0, 1fr); max-width: 640px; }
+.pd-tab-panel[hidden] { display: none; }
 .pd-passexam .pd-card-heading { align-items: center; }
 .pd-passexam .pd-card-heading h2 { margin-top: 0; }
 .pd-passexam .pd-card-heading p { margin-top: 5px; color: var(--pd-muted); font-size: 12px; }
@@ -262,4 +265,20 @@
   .pd-sidebar nav a { flex-direction: column; gap: 3px; }
   .pd-sidebar nav a svg { width: 13px; height: 13px; }
   .pd-passexam .pd-card-heading { align-items: flex-start; flex-wrap: wrap; }
+}
+
+@media (max-width: 980px) {
+  .pd-tablist button { padding-inline: 12px; font-size: 11px; }
+}
+@media (max-width: 740px) {
+  .pd-tablist { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin-inline: -10px; }
+  .pd-tablist button { justify-content: center; gap: 7px; min-height: 48px; padding: 9px 5px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; }
+  .pd-tablist button[aria-selected="true"] { border-color: #c6ac4b; background: transparent; }
+  .pd-tablist button > span { line-height: 1.3; text-align: center; }
+  .pd-tablist button svg { width: 15px; height: 15px; }
+  .pd-tablist i { display: none; }
+}
+@media (max-width: 440px) {
+  .pd-tablist button { flex-direction: column; gap: 3px; font-size: 10px; }
+  .pd-tablist button svg { width: 13px; height: 13px; }
 }

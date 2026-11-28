@@ -7,7 +7,7 @@ interface Props {
   accountId?: string;
   active: boolean;
   accountLoading: boolean;
-  onOpen: () => void;
+  onBilling: () => void;
   onRetryAccount: () => void;
   onUnauthorized: () => void;
 }
@@ -73,7 +73,7 @@ function mergeHistory(previous: ResultsHistory | undefined, page: ResultsPage, e
 }
 
 export function PassExamResults({
-  locale, basePath = "", accountId, active, accountLoading, onOpen, onRetryAccount, onUnauthorized,
+  locale, basePath = "", accountId, active, accountLoading, onBilling, onRetryAccount, onUnauthorized,
 }: Props) {
   const zh = locale === "zh";
   const [state, setState] = useState<LoadState>({});
@@ -180,6 +180,9 @@ export function PassExamResults({
     };
   }, [accountId, accountLoading, active, basePath, onUnauthorized]);
 
+  // Retain the current account's history while another panel is selected.
+  if (!active) return null;
+
   const date = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", {
     dateStyle: "medium",
     timeStyle: "short",
@@ -190,16 +193,12 @@ export function PassExamResults({
       <div>
         <h2 id="pd-passexam-title">{zh ? "PassExam 题目与答案" : "PassExam questions and answers"}</h2>
         <p>{zh ? "桌面端使用同一账号。此面板可见时每 30 秒刷新，可向下加载全部题目。" : "Use the same account on desktop. This panel refreshes every 30 seconds while visible. Load earlier questions to review your full history."}{" "}
-          <a href="#billing">{zh ? "查看积分套餐" : "View credit plans"}</a>
+          <a href="#billing" onClick={event => { event.preventDefault(); onBilling(); }}>{zh ? "查看积分套餐" : "View credit plans"}</a>
         </p>
       </div>
-      {active
-        ? <button className="pd-button pd-button-outline" type="button" onClick={accountId ? () => read.current?.() : onRetryAccount} disabled={accountLoading || loading || Boolean(pendingRead)}>
-          {failed ? zh ? "重试" : "Retry" : zh ? "刷新结果" : "Refresh results"}
-        </button>
-        : <a className="pd-button pd-button-outline" href="#passexam" onClick={onOpen}>
-          {zh ? "查看结果" : "View results"}
-        </a>}
+      <button className="pd-button pd-button-outline" type="button" onClick={accountId ? () => read.current?.() : onRetryAccount} disabled={accountLoading || loading || Boolean(pendingRead)}>
+        {failed ? zh ? "重试" : "Retry" : zh ? "刷新结果" : "Refresh results"}
+      </button>
     </div>
     <div aria-busy={loading}>
       {loading && <p className="pd-passexam-status" role="status">{zh ? "正在读取练习结果…" : "Loading practice results…"}</p>}
@@ -231,7 +230,7 @@ export function PassExamResults({
             </div>
           </details>)}
         </div>)}
-      {active && results && results.length > 0 && <>
+      {results && results.length > 0 && <>
         {state.earlierError && <p className="pd-inline-error" role="alert">{zh ? "暂时无法加载更早的题目，请重试。" : "Could not load earlier questions. Please retry."}</p>}
         <div className="pd-pagination">
           <span role="status">{zh ? `已显示 ${results.length} 条题目` : `${results.length} questions shown`}</span>

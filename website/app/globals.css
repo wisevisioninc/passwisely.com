@@ -801,3 +801,5 @@ body {
 .px-hero p { max-width: 520px; margin-block: 22px 32px; color: #b7b6a9; line-height: 1.65; }
 .px-actions .button-primary, .px-actions .button-primary:hover { background: #edd05b; color: #15140d; }
 .px-actions .button-secondary { color: #f5f3ea; background: transparent; border-color: #58584c; }
+.px-hero .px-downloads { margin-top: 24px; }
+.px-downloads .button-secondary:hover { border-color: #edd05b; }

@@ -33,6 +33,17 @@ function text(tree) {
 }
 const element = (tree, name) => { const value = walk(tree, e => e.type?.name === name)[0]; assert.ok(value, `Missing ${name}`); return value; };
 const button = (tree, label) => { const value = walk(tree, e => e.type === "button" && text(e).trim() === label)[0]; assert.ok(value, `Missing button ${label}`); return value; };
+const tab = (tree, id) => { const value = walk(tree, e => e.props?.role === "tab" && e.props.id === `pd-tab-${id}`)[0]; assert.ok(value, `Missing tab ${id}`); return value; };
+const visiblePanel = tree => {
+  const panels = walk(tree, e => e.props?.role === "tabpanel" && !e.props.hidden);
+  assert.equal(panels.length, 1, "only the selected PassExam panel is visible");
+  return panels[0];
+};
+const passExamDownloadPaths = ["mac-arm64", "mac-x64", "windows-x64"].map(platform => `/passexam/download/${platform}`);
+function passExamDownloadLinks(tree) {
+  const downloads = element(tree, "PassExamDownloads");
+  return walk(downloads.type(downloads.props), e => e.type === "a").map(e => e.props.href);
+}
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve)); };
 
@@ -90,14 +101,14 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
   cleanups.get(t).push(app.cleanup); return app;
 }
 function browser(t, { search = "", hash = "", pathname = "/" } = {}) {
-  const listeners = new Map(), assigned = [], replaced = [];
+  const listeners = new Map(), assigned = [], replaced = [], focused = [];
   const visibilityListeners = new Set();
   const originals = []; cleanups.set(t, []);
   const values = {
-    window: { location: { search, hash, pathname, assign: value => assigned.push(value), replace: value => replaced.push(value), reload: noop },
-      history: { replaceState: noop }, addEventListener(name, callback) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); },
+    window: { location: { search, hash, pathname, assign: value => assigned.push(value), replace: value => replaced.push(value), reload: noop }, scrollTo: noop,
+      history: { replaceState: noop, pushState(_state, _title, value) { values.window.location.hash = value; } }, addEventListener(name, callback) { if (!listeners.has(name)) listeners.set(name, new Set()); listeners.get(name).add(callback); },
       removeEventListener(name, callback) { listeners.get(name)?.delete(callback); }, setInterval: () => 1, clearInterval: noop },
-    document: { documentElement: {}, querySelector: () => null, body: { style: {} }, activeElement: null,
+    document: { documentElement: {}, querySelector: () => null, getElementById: id => ({ focus: () => focused.push(id) }), body: { style: {} }, activeElement: null,
       visibilityState: "visible",
       addEventListener(name, callback) { if (name === "visibilitychange") visibilityListeners.add(callback); },
       removeEventListener(name, callback) { if (name === "visibilitychange") visibilityListeners.delete(callback); } },
@@ -108,7 +119,7 @@ function browser(t, { search = "", hash = "", pathname = "/" } = {}) {
     originals.push([key, previous]); }
   t.after(() => { for (const cleanup of cleanups.get(t)) cleanup(); for (const [key, previous] of originals) { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key]; } });
   return {
-    assigned, replaced,
+    assigned, replaced, focused,
     dispatch(name) { for (const callback of [...(listeners.get(name) || [])]) callback(); },
     visibility(state) {
       values.document.visibilityState = state;
@@ -164,7 +175,7 @@ for (const mode of ["login", "register"]) test(`PassExam brands ${mode} and send
   assert.equal(walk(tree, node => node.type?.name === "LandingPage").length, 0);
   const landingMarkup = landing.type(landing.props);
   assert.match(text(landingMarkup), /Review every practice question/);
-  assert.equal(walk(landingMarkup, node => node.type === "a" && /download/i.test(node.props.href)).length, 0);
+  assert.deepEqual(passExamDownloadLinks(landingMarkup), passExamDownloadPaths);
   landing.props[mode === "login" ? "onAccount" : "onRegister"]();
   tree = app.render();
   const dialog = walk(tree, node => node.props?.role === "dialog")[0];
@@ -187,16 +198,52 @@ test("PassWisely and PassExam render only their product's dashboard features", a
   assert.equal(app.page().default().props.product, "passwisely");
   assert.equal(walk(tree, node => node.type?.name === "PassExamResults").length, 0);
   assert.equal(walk(tree, node => node.props?.href === "#passexam").length, 0);
+  assert.equal(walk(tree, node => node.props?.role === "tablist").length, 0);
   assert.ok(walk(tree, node => node.props?.href?.startsWith("/api/download/")).length > 0);
   assert.deepEqual(reads, ["/api/account/usage?days=30"]);
 
-  app = application(t, { initialDashboard: true, product: "passexam" });
+  app = application(t, { initialDashboard: true, product: "passexam", basePath: "/passexam" });
   tree = await mounted(app);
   assert.equal(app.page().default().props.product, "passexam");
-  assert.ok(element(tree, "PassExamResults"));
-  assert.ok(walk(tree, node => node.props?.href === "#passexam").length > 0);
-  assert.equal(walk(tree, node => node.props?.href === "#downloads" ||
-    node.props?.href?.startsWith("/api/download/") || node.props?.src === "/passwisely-logo.png").length, 0);
+  assert.ok(element(visiblePanel(tree), "PassExamResults"));
+  assert.equal(visiblePanel(tree).props.id, tab(tree, "passexam").props["aria-controls"]);
+  assert.equal(visiblePanel(tree).props["aria-labelledby"], tab(tree, "passexam").props.id);
+  assert.equal(walk(tree, node => node.props?.href?.startsWith("/api/download/") || node.props?.src === "/passwisely-logo.png").length, 0);
+  tab(tree, "downloads").props.onClick();
+  assert.deepEqual(passExamDownloadLinks(visiblePanel(app.render())), passExamDownloadPaths);
+});
+
+test("PassExam tabs show separate content and support keyboard navigation and URL history", async t => {
+  const b = browser(t, { pathname: "/passexam/dashboard" });
+  t.mock.method(globalThis, "fetch", async () => Response.json(report()));
+  const app = application(t, { initialDashboard: true, product: "passexam", basePath: "/passexam" });
+  let tree = await mounted(app);
+  assert.match(text(visiblePanel(tree)), /Available credits/);
+  assert.doesNotMatch(text(visiblePanel(tree)), /Usage history|Buy credits/);
+
+  let handled = false;
+  tab(tree, "dashboard-overview").props.onKeyDown({ key: "ArrowDown", preventDefault: () => { handled = true; } });
+  assert.equal(handled, true);
+  assert.equal(window.location.hash, "#passexam");
+  tree = app.render();
+  assert.equal(b.focused.at(-1), "pd-tab-passexam");
+  assert.equal(tab(tree, "passexam").props["aria-selected"], true);
+  assert.equal(tab(tree, "passexam").props.tabIndex, 0);
+  assert.equal(tab(tree, "dashboard-overview").props.tabIndex, -1);
+  assert.equal(visiblePanel(tree).props.id, "pd-panel-passexam");
+  assert.match(text(app.passExam(tree)), /PassExam questions and answers/);
+
+  tab(tree, "usage").props.onClick();
+  tree = app.render();
+  assert.match(text(visiblePanel(tree)), /Usage history/);
+  assert.doesNotMatch(text(visiblePanel(tree)), /Buy credits|Available credits/);
+  assert.equal(app.passExam(tree), null);
+
+  tab(tree, "billing").props.onClick();
+  assert.match(text(visiblePanel(app.render())), /Buy credits/);
+  window.location.hash = "#passexam";
+  b.dispatch("popstate");
+  assert.equal(visiblePanel(app.render()).props.id, "pd-panel-passexam");
 });
 
 test("Dashboard page is a public noindex shell; it fetches one combined authenticated API", async t => {
@@ -214,7 +261,7 @@ test("Dashboard page is a public noindex shell; it fetches one combined authenti
   assert.equal(element(tree, "Dashboard").props.onUser, callbacks.onUser); assert.equal(element(tree, "Dashboard").props.onUnauthorized, callbacks.onUnauthorized); assert.equal(calls.length, 1);
 });
 
-test("PassExam section reads same-account results only after Dashboard authentication, then clears on sign-out", async t => {
+test("PassExam result tab reads same-account results only after Dashboard authentication, then clears on sign-out", async t => {
   const b = browser(t, { hash: "#passexam", pathname: "/passexam/dashboard" });
   const authentication = deferred();
   const capture = deferred();
@@ -233,7 +280,8 @@ test("PassExam section reads same-account results only after Dashboard authentic
   const app = application(t, { initialDashboard: true, product: "passexam", basePath: "/passexam" });
   await app.ready();
   let tree = app.render();
-  assert.equal(app.passExam(tree).props.id, "passexam");
+  assert.equal(visiblePanel(tree).props.id, "pd-panel-dashboard-overview");
+  assert.equal(app.passExam(tree), null);
   app.flushEffects();
   await settle();
   assert.match(text(app.passExam(app.render())), /Loading practice results/);
@@ -243,8 +291,7 @@ test("PassExam section reads same-account results only after Dashboard authentic
   authentication.resolve(Response.json(report()));
   await settle();
   tree = app.render();
-  const nav = walk(tree, item => item.type === "a" && item.props.href === "#passexam")[0];
-  assert.equal(nav.props["aria-current"], "location");
+  assert.equal(tab(tree, "passexam").props["aria-selected"], true);
   app.passExam(tree); app.flushEffects();
   assert.ok(resultSignal && !resultSignal.aborted);
   capture.resolve(passExamPage([result]));
@@ -275,8 +322,8 @@ test("PassExam refresh distinguishes a temporary error from an empty account", a
   app.passExam(tree);
   app.flushEffects();
   assert.equal(reads, 0);
-  const nav = walk(tree, item => item.type === "a" && item.props.href === "#passexam")[0];
-  assert.match(text(nav), /PassExam questions/);
+  const nav = tab(tree, "passexam");
+  assert.match(text(nav), /Questions & answers/);
   nav.props.onClick();
   app.passExam(app.render()); app.flushEffects();
   await settle();
@@ -314,10 +361,8 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   const app = application(t, { initialDashboard: true, product: "passexam" });
   let tree = await mounted(app);
   const section = () => app.passExam(app.render());
-  const choose = (href) => {
-    const nav = walk(tree, item => item.type === "a" && item.props.href === href)[0];
-    assert.ok(nav);
-    nav.props.onClick();
+  const choose = id => {
+    tab(tree, id).props.onClick();
     section();
     app.flushEffects();
   };
@@ -356,10 +401,10 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   assert.match(text(section()), /New reference answer/);
 
   tree = app.render();
-  choose("#billing");
+  choose("billing");
   t.mock.timers.tick(90_000);
   assert.equal(signals.length, 4);
-  choose("#passexam");
+  choose("passexam");
   await settle();
   assert.equal(signals.length, 5);
   assert.doesNotMatch(text(section()), /Could not refresh/);
@@ -368,7 +413,7 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
   section(); app.flushEffects();
   t.mock.timers.tick(90_000);
   assert.equal(signals.length, 5);
-  choose("#passexam");
+  choose("passexam");
   await settle();
   assert.equal(signals.length, 6);
   app.cleanup();

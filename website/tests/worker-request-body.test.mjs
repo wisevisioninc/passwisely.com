@@ -43,6 +43,7 @@ test("PassExam ingress routes only its own product features and skips PassWisely
     return new Response(null, { status: 204 });
   }, {
     SITE_PRODUCT: "passexam",
+    PASSEXAM_PUBLIC_SITE_URL: "https://exam.test",
     SUPABASE_URL: "https://wise-db.test",
     SUPABASE_SECRET_KEY: "unused-fixture-wise-key",
   });
@@ -67,6 +68,38 @@ test("PassExam ingress routes only its own product features and skips PassWisely
 
   const badConfig = application(() => assert.fail("Unknown product must not route"), { SITE_PRODUCT: "wrong" });
   assert.equal((await badConfig.fetch(new Request("https://exam.test/"))).status, 503);
+});
+
+test("PassExam under /passexam forwards scoped pages and APIs and resolves only its own built assets", async () => {
+  const routed = [];
+  const assets = [];
+  const app = application(request => {
+    routed.push(new URL(request.url).pathname);
+    return new Response(null, { status: 204 });
+  }, {
+    SITE_PRODUCT: "passexam",
+    PASSEXAM_PUBLIC_SITE_URL: "https://passwisely.com/passexam",
+    ASSETS: { fetch(request) {
+      assets.push([request.method, new URL(request.url).pathname]);
+      return new Response(null, { status: 200 });
+    } },
+  });
+  const root = "https://passwisely.com";
+  const passExamPaths = [
+    "/passexam", "/passexam/", "/passexam/dashboard", "/passexam/api/passexam/product",
+    "/passexam/api/auth/login", "/passexam/api/payments/wechat/notify",
+  ];
+  for (const pathname of passExamPaths) {
+    assert.equal((await app.fetch(new Request(root + pathname))).status, 204);
+  }
+  for (const pathname of ["/", "/api/auth/login", "/passexam-legacy", "/passexam/admin", "/passexam/api/%61dmin", "/passexam/../api/account", "/assets/wise.css"]) {
+    assert.equal((await app.fetch(new Request(root + pathname))).status, 404);
+  }
+  assert.equal((await app.fetch(new Request(root + "/passexam/assets/app.css"))).status, 200);
+  assert.equal((await app.fetch(new Request(root + "/passexam/_next/static/app.js", { method: "HEAD" }))).status, 200);
+  assert.deepEqual(routed, passExamPaths);
+  assert.deepEqual(assets, [["GET", "/assets/app.css"], ["HEAD", "/_next/static/app.js"]]);
+  assert.deepEqual(app.background, []);
 });
 
 function networkInput(chunks, options = {}) {

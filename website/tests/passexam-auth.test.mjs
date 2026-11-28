@@ -8,7 +8,8 @@ import { createProductionTsLoader } from "../../desktop-api/tests/helpers/produc
 
 const file = relative => fileURLToPath(new URL(`../${relative}`, import.meta.url));
 const digest = text => createHash("sha256").update(text).digest("hex");
-const examOrigin = "https://exam.example.test";
+const examOrigin = "https://passwisely.com";
+const examBase = `${examOrigin}/passexam`;
 const projectOrigin = "https://supabase.example.test";
 const summary = "member@example.test";
 
@@ -46,7 +47,7 @@ async function loadDatabase(t) {
 function application(db, t) {
   const environment = {
     SITE_PRODUCT: "passexam",
-    PASSEXAM_PUBLIC_SITE_URL: examOrigin,
+    PASSEXAM_PUBLIC_SITE_URL: examBase,
     PASSEXAM_SUPABASE_URL: projectOrigin,
     PASSEXAM_SUPABASE_SECRET_KEY: "sb_secret_fixture",
     PASSEXAM_RESEND_API_KEY: "fixture-mail-key",
@@ -106,10 +107,10 @@ function application(db, t) {
     return Response.json(result);
   });
 
-  const request = (path, token) => new Request(`${examOrigin}${path}`, token ? {
+  const request = (path, token) => new Request(`${examBase}${path}`, token ? {
     headers: { authorization: `Bearer ${token}` },
   } : undefined);
-  const post = (name, body, token) => routes(file(`app/api/auth/${name}/route.ts`)).POST(new Request(`${examOrigin}/api/auth/${name}`, {
+  const post = (name, body, token) => routes(file(`app/api/auth/${name}/route.ts`)).POST(new Request(`${examBase}/api/auth/${name}`, {
     method: "POST",
     body: JSON.stringify(body),
     headers: {
@@ -141,6 +142,7 @@ test("PassExam and PassWisely keep separate credentials, sessions, and welcome l
   assert.match(web.value, /^pe_web_[A-Za-z0-9_-]{43}$/);
   assert.equal(web.options.httpOnly, true);
   assert.equal(web.options.secure, true);
+  assert.equal(web.options.path, "/passexam");
   assert.equal(app.jar.has("pw_access"), false);
   assert.equal(await app.auth.getApiUserId(app.request("/api/account")), user.id);
   assert.equal(await app.auth.getApiUserId(app.request("/api/account", web.value)), null);
@@ -185,6 +187,7 @@ test("PassExam recovery links are product-scoped, one-use, time-limited, and rev
   assert.deepEqual(app.mail[0].to, [summary]);
   const link = new URL(app.mail[0].text.split("\n").find(line => line.startsWith("https://")));
   assert.equal(link.origin, examOrigin);
+  assert.equal(link.pathname, "/passexam/");
   assert.equal(link.searchParams.get("reset"), "password");
   const reset = new URLSearchParams(link.hash.slice(1)).get("access_token");
   assert.match(reset, /^pe_reset_[A-Za-z0-9_-]{43}$/);

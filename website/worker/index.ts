@@ -3,6 +3,7 @@ import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } fr
 import handler from "vinext/server/app-router-entry";
 import { stabilizeRequestBody } from "./request-body";
 import { getSiteProduct, type SiteEnvironment, type SiteProduct } from "../lib/site-product";
+import { getPublicSiteBaseUrl } from "../lib/public-site";
 
 interface Env {
   ASSETS: Fetcher;
@@ -67,8 +68,25 @@ const worker = {
     catch {
       return Response.json({ error: "Invalid site configuration." }, { status: 503, headers: { "cache-control": "no-store" } });
     }
-    if (product === "passexam" && !isPassExamRoute(url.pathname)) {
-      return Response.json({ error: "Not found." }, { status: 404, headers: { "cache-control": "no-store" } });
+    if (product === "passexam") {
+      let basePath: string;
+      try { basePath = new URL(getPublicSiteBaseUrl(env as unknown as SiteEnvironment)).pathname.replace(/\/$/, ""); }
+      catch {
+        return Response.json({ error: "Invalid site configuration." }, { status: 503, headers: { "cache-control": "no-store" } });
+      }
+      const pathname = url.pathname;
+      const relative = !basePath ? pathname : pathname === basePath ? "/" :
+        pathname.startsWith(`${basePath}/`) ? pathname.slice(basePath.length) : "";
+      if (!relative || !isPassExamRoute(relative)) {
+        return Response.json({ error: "Not found." }, { status: 404, headers: { "cache-control": "no-store" } });
+      }
+      if (basePath && (relative.startsWith("/assets/") || relative.startsWith("/_next/static/")) &&
+          (request.method === "GET" || request.method === "HEAD")) {
+        // The Vinext build emits asset URLs with basePath, but the asset
+        // binding stores them relative to the client build directory.
+        url.pathname = relative;
+        return env.ASSETS.fetch(new Request(url, { method: request.method, headers: request.headers }));
+      }
     }
     const startedAt = Date.now();
     const stable = await stabilizeRequestBody(request);

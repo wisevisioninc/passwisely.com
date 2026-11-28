@@ -1,4 +1,4 @@
-import { getPublicSiteOrigin } from "./public-site";
+import { getPublicSiteBaseUrl } from "./public-site";
 import { readProductSetting } from "./site-product";
 import { adminRpc } from "./supabase";
 
@@ -84,7 +84,7 @@ export async function requestPassExamPasswordReset(email: string, request: Reque
   const apiKey = readProductSetting("RESEND_API_KEY")?.trim();
   const from = readProductSetting("PASSWORD_RESET_FROM")?.trim();
   if (!apiKey || !from) throw new Error("PassExam password recovery email is not configured.");
-  const link = new URL("/?reset=password", getPublicSiteOrigin());
+  const link = new URL(`${getPublicSiteBaseUrl()}/?reset=password`);
   const token = newPassExamToken("reset");
   link.hash = new URLSearchParams({ access_token: token, type: "recovery" }).toString();
   const [tokenHash, key] = await Promise.all([sha256(token), clientKey(request)]);

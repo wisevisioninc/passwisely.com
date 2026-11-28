@@ -42,6 +42,21 @@ test("public origin is canonical HTTPS configuration; only omission uses the pro
   assert.equal(getPublicSiteOrigin(), "https://passwisely.cn");
 });
 
+test("PassExam accepts its exact mount path on the PassWisely origin", () => {
+  const environment = {
+    SITE_PRODUCT: "passexam",
+    PUBLIC_SITE_URL: "https://passwisely.com",
+    PASSEXAM_PUBLIC_SITE_URL: "https://PASSWISELY.COM:443/passexam/",
+  };
+  const { getPublicSiteBaseUrl, getPublicSiteOrigin } = originOwner(environment);
+  assert.equal(getPublicSiteBaseUrl(), "https://passwisely.com/passexam");
+  assert.equal(getPublicSiteOrigin(), "https://passwisely.com");
+  for (const path of ["", "/", "/passexam/api", "/passexam//", "/passexam/..", "/pass%65xam", "/passexam?"]) {
+    environment.PASSEXAM_PUBLIC_SITE_URL = `https://passwisely.com${path}`;
+    assert.throws(getPublicSiteBaseUrl);
+  }
+});
+
 test("metadata shares the canonical public-origin owner, including explicit compatibility origin", () => {
   for (const [environment, expected] of [
     [{}, "https://passwisely.cn/"],
@@ -83,8 +98,9 @@ test("payment adapters use the canonical CN or explicitly configured origin for 
   for (const [environment, expected] of [
     [{}, "https://passwisely.cn"],
     [{ PUBLIC_SITE_URL: "https://passwisely.com" }, "https://passwisely.com"],
+    [{ SITE_PRODUCT: "passexam", PASSEXAM_PUBLIC_SITE_URL: "https://passwisely.com/passexam" }, "https://passwisely.com/passexam"],
   ]) {
-    const origin = originOwner(environment).getPublicSiteOrigin();
+    const origin = originOwner(environment).getPublicSiteBaseUrl();
     const input = { origin, merchantOrderNo: "synthetic-only", subject: "synthetic", description: "synthetic", amountFen: 9900 };
     const page = new URL((await alipay.createAlipayPagePayment(input)).redirectUrl);
     assert.equal(page.origin, "https://payment.example.invalid");
@@ -93,7 +109,7 @@ test("payment adapters use the canonical CN or explicitly configured origin for 
     assert.deepEqual(await wechat.createWechatNativePayment(input), { codeUrl: "weixin://synthetic-payment" });
     assert.equal(captured.at(-1).notify_url, `${expected}/api/payments/wechat/notify`);
   }
-  assert.equal(captured.length, 2);
+  assert.equal(captured.length, 3);
 });
 
 function application(environment) {

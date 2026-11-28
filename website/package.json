@@ -8,7 +8,7 @@
   "scripts": {
     "dev": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext dev",
     "build": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext build && node scripts/stage-runtime-env.mjs",
-    "build:passexam": "WRANGLER_LOG_PATH=.wrangler/passexam.log vinext build",
+    "build:passexam": "PASSEXAM_BUILD=1 WRANGLER_LOG_PATH=.wrangler/passexam.log vinext build",
     "start": "WRANGLER_LOG_PATH=.wrangler/wrangler.log vinext start",
     "start:passexam": "WRANGLER_LOG_PATH=.wrangler/passexam.log wrangler dev --name passexam-web --config dist/server/wrangler.json --ip 127.0.0.1 --port 3014 --persist-to .passexam-data --env-file .env.passexam --var SITE_PRODUCT:passexam --local",
     "test": "pnpm run build && node --test tests/*.test.mjs",

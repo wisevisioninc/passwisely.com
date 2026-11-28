@@ -151,13 +151,13 @@ test("signed-in homepage account and trial actions both navigate without a check
   assert.deepEqual(b.assigned, ["/dashboard", "/dashboard"]); assert.equal(calls.length, 1); assert.equal(calls[0][0], "/api/account");
 });
 
-for (const mode of ["login", "register"]) test(`PassExam brands ${mode} and sends it to its own site's API`, async t => {
-  const b = browser(t), calls = [];
+for (const mode of ["login", "register"]) test(`PassExam brands ${mode} and sends it to the prefixed API`, async t => {
+  const b = browser(t, { pathname: "/passexam" }), calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push([url, init]);
-    return url === "/api/account" ? Response.json({}, { status: 401 }) : Response.json({ user: user() });
+    return url === "/passexam/api/account" ? Response.json({}, { status: 401 }) : Response.json({ user: user() });
   });
-  const app = application(t, { product: "passexam" });
+  const app = application(t, { product: "passexam", basePath: "/passexam" });
   let tree = await mounted(app);
   const landing = element(tree, "PassExamLanding");
   assert.ok(landing);
@@ -170,8 +170,8 @@ for (const mode of ["login", "register"]) test(`PassExam brands ${mode} and send
   const dialog = walk(tree, node => node.props?.role === "dialog")[0];
   assert.equal(dialog.props["aria-label"], mode === "login" ? "Sign in to PassExam" : "Create a PassExam account");
   await submit(tree);
-  assert.deepEqual(b.assigned, ["/dashboard"]);
-  assert.deepEqual(calls.map(([url]) => url), ["/api/account", `/api/auth/${mode}`]);
+  assert.deepEqual(b.assigned, ["/passexam/dashboard"]);
+  assert.deepEqual(calls.map(([url]) => url), ["/passexam/api/account", `/passexam/api/auth/${mode}`]);
   assert.equal(calls[1][1].credentials, "include");
 });
 
@@ -215,22 +215,22 @@ test("Dashboard page is a public noindex shell; it fetches one combined authenti
 });
 
 test("PassExam section reads same-account results only after Dashboard authentication, then clears on sign-out", async t => {
-  const b = browser(t, { hash: "#passexam", pathname: "/dashboard" });
+  const b = browser(t, { hash: "#passexam", pathname: "/passexam/dashboard" });
   const authentication = deferred();
   const capture = deferred();
   const result = { id: "question-a", createdAt: "2026-11-28T11:00:00Z",
     questionMarkdown: "# Variables\n    x = 1\n<script>example</script>", answerMarkdown: "The value is **1**." };
   let resultSignal;
   t.mock.method(globalThis, "fetch", async (url, init) => {
-    if (url.startsWith("/api/account/usage")) return authentication.promise;
-    if (url === "/api/auth/logout") return Response.json({ success: true });
-    assert.equal(url, "/api/account/passexam");
+    if (url.startsWith("/passexam/api/account/usage")) return authentication.promise;
+    if (url === "/passexam/api/auth/logout") return Response.json({ success: true });
+    assert.equal(url, "/passexam/api/account/passexam");
     assert.equal(init.credentials, "same-origin");
     assert.equal(init.cache, "no-store");
     resultSignal = init.signal;
     return capture.promise;
   });
-  const app = application(t, { initialDashboard: true, product: "passexam" });
+  const app = application(t, { initialDashboard: true, product: "passexam", basePath: "/passexam" });
   await app.ready();
   let tree = app.render();
   assert.equal(app.passExam(tree).props.id, "passexam");
@@ -259,7 +259,7 @@ test("PassExam section reads same-account results only after Dashboard authentic
   assert.ok(resultSignal.aborted);
   assert.doesNotMatch(text(section), /Variables/);
   await settle();
-  assert.deepEqual(b.replaced, ["/"]);
+  assert.deepEqual(b.replaced, ["/passexam"]);
 });
 
 test("PassExam refresh distinguishes a temporary error from an empty account", async t => {

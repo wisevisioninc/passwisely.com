@@ -16,23 +16,23 @@ PassExam 使用自己的账号和 macOS 应用。未登录时打开应用，会�
 
 ```sh
 npm ci
-PASSEXAM_API_URL=https://passexam.example.com/api npm run passexam:build
+PASSEXAM_API_URL=https://passwisely.com/passexam/api npm run passexam:build
 ```
 
-将示例地址换成已部署的 PassExam HTTPS API 基地址。构建产物写入 `release/passexam/`，采用本地临时签名。应用先验证服务端发布的产品标识，再进行登录或传输。已下载匹配版本和架构的 Electron ZIP 时，可用 `PASSEXAM_ELECTRON_DIST` 指定存放目录。只需检查编译时，运行 `npm run passexam:stage`。
+构建产物写入 `release/passexam/`，采用本地临时签名。应用先验证服务端发布的产品标识，再进行登录或传输。已下载匹配版本和架构的 Electron ZIP 时，可用 `PASSEXAM_ELECTRON_DIST` 指定存放目录。只需检查编译时，运行 `npm run passexam:stage`。
 
 ## 独立部署 PassExam 服务端
 
-为 PassExam 使用独立的 HTTPS 域名、部署目录和 Worker 实例。用有迁移权限的数据库连接，在现有 Supabase 项目依次应用 [专属业务表](../website/supabase/passexam/0015_shared_project_tables.sql) 和 [独立认证](../website/supabase/passexam/0016_independent_account_auth.sql)。这两项迁移新增 PassExam 数据库对象。该部署路径从 0015 开始，旧版独立项目所用的 0014 授权脚本需要跳过。旧版共享题目及订单保留在原处，如需迁移，先核验归属。PassExam 找回密码链接由应用生成并使用自己的域名。
+PassExam 使用 `https://passwisely.com/passexam`、独立部署目录和独立 Worker 实例。用有迁移权限的数据库连接，在现有 Supabase 项目依次应用 [专属业务表](../website/supabase/passexam/0015_shared_project_tables.sql) 和 [独立认证](../website/supabase/passexam/0016_independent_account_auth.sql)。这两项迁移新增 PassExam 数据库对象。该部署路径从 0015 开始，旧版独立项目所用的 0014 授权脚本需要跳过。旧版共享题目及订单保留在原处，如需迁移，先核验归属。
 
 在 PassExam 部署目录的 `website` 下准备私有的 `.env.passexam` 文件。运行时读取这些绑定：
 
-- `PASSEXAM_PUBLIC_SITE_URL` 为 PassExam 网站的 HTTPS 根域名。
+- `PASSEXAM_PUBLIC_SITE_URL=https://passwisely.com/passexam` 用于构造支付回调、找回密码链接和网页会话路径。
 - `PASSEXAM_SUPABASE_URL` 和服务端专用 `PASSEXAM_SUPABASE_SECRET_KEY` 指向现有 Supabase 项目。项目密钥保存在部署环境，PassExam 服务端通过允许列表访问自己的表和 RPC。
 - `PASSEXAM_RESEND_API_KEY` 和 `PASSEXAM_PASSWORD_RESET_FROM` 用于找回密码邮件。发件地址必须由邮件服务验证。
 - 生产环境配置 `PASSEXAM_AUTH_CLIENT_IP_HEADER`，使用代理强制覆盖的单值客户端 IP 请求头启用每来源认证限速。例如在 PassExam 的 Nginx 站点设置 `proxy_set_header X-Real-IP $remote_addr` 并使用 `X-Real-IP`。
 - `PASSEXAM_AI_DEFAULT_PROVIDER`、`PASSEXAM_AI_DEFAULT_MODEL` 和该模型服务的独立密钥。模型须支持图片输入，模型密钥变量采用 `PASSEXAM_` 前缀。
-- 可将现有商户凭证配置到 `PASSEXAM_ALIPAY_*` 和 `PASSEXAM_WECHAT_PAY_*`，前提是支付渠道接受 PassExam 的 HTTPS 回调域名。
+- 可将现有商户凭证配置到 `PASSEXAM_ALIPAY_*` 和 `PASSEXAM_WECHAT_PAY_*`。支付回调位于 `/passexam/api/payments/alipay/notify` 和 `/passexam/api/payments/wechat/notify`。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -40,11 +40,11 @@ pnpm run build:passexam
 pnpm run start:passexam
 ```
 
-启动脚本用 `SITE_PRODUCT=passexam` 运行独立实例，默认监听 `127.0.0.1:3014`。HTTPS 代理将 PassExam 域名转发至该实例。PassWisely 的网站启用脚本面向它自己的部署。
+构建脚本设置 `/passexam` 基础路径。启动脚本用 `SITE_PRODUCT=passexam` 运行独立实例，默认监听 `127.0.0.1:3014`。在 HTTPS 站点仅代理精确路径 `/passexam` 和前缀 `/passexam/`，将完整 URI 传给 Worker，并仅转发 PassExam 的 `pe_access` 会话 Cookie。PassWisely 的网站启用脚本面向它自己的部署。
 
-- `GET /api/passexam/product` 提供 PassExam 客户端校验服务端产品用的公开标识。
-- `POST /api/desktop/passexam` 接收不超过 6 MiB 的 PNG 或 JPEG，使用 PassExam 桌面会话和独立积分账本。
+- `GET /passexam/api/passexam/product` 提供 PassExam 客户端校验服务端产品用的公开标识。
+- `POST /passexam/api/desktop/passexam` 接收不超过 6 MiB 的 PNG 或 JPEG，使用 PassExam 桌面会话和独立积分账本。
 - 服务端先提取可读题面，以 Markdown 保留段落、列表、公式、表格和代码缩进。截图像素、字体和图片位置无法通过 Markdown 原样复刻。题目关键内容缺失或无法辨认时跳过。
 - 服务端按账号缓存相同截图的哈希，并在识别后按规范化题面去重。不同截图识别为同一道题时复用答案。新题的识别和答题各调用一次模型。
-- `GET /api/account/passexam` 支持按游标翻阅当前账号的完整历史。迁移 0013 取消了 300 条自动裁剪限制，保留迁移时仍存在的记录及后续结果。此前裁剪掉的结果需要从备份恢复。
-- `GET /api/desktop/passexam` 返回桌面端最近 30 条结果。截图用于模型处理，PassExam 的数据库仅保存题面、答案和哈希。
+- `GET /passexam/api/account/passexam` 支持按游标翻阅当前账号的完整历史。
+- `GET /passexam/api/desktop/passexam` 返回桌面端最近 30 条结果。截图用于模型处理，PassExam 的数据库仅保存题面、答案和哈希。

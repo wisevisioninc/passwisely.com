@@ -11,6 +11,7 @@ import { PassExamResults } from "./PassExamResults";
 
 export interface DashboardProps {
   product?: SiteProduct;
+  basePath?: string;
   locale: "zh" | "en";
   onLocale: (locale: "zh" | "en") => void;
   onAccount: () => void;
@@ -99,7 +100,7 @@ function DailyChart({ report, locale, metric, onMetric }: { report: AccountUsage
 }
 
 export function Dashboard(props: DashboardProps) {
-  const { locale, onLocale, onAccount, onBuy } = props;
+  const { locale, onLocale, onAccount, onBuy, basePath = "" } = props;
   const zh = locale === "zh";
   const passExam = props.product === "passexam";
   const productName = passExam ? "PassExam" : "PassWisely";
@@ -128,7 +129,7 @@ export function Dashboard(props: DashboardProps) {
     pageAbort.current?.abort();
     void (async () => {
       try {
-        const response = await fetch(`/api/account/usage?days=${days}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+        const response = await fetch(`${basePath}/api/account/usage?days=${days}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
         if (current !== generation.current || controller.signal.aborted) return;
         if (response.status === 401) {
           setUsage({ key: requestKey, data: null, error: true });
@@ -143,7 +144,7 @@ export function Dashboard(props: DashboardProps) {
       } catch { if (current === generation.current && !controller.signal.aborted) setUsage({ key: requestKey, data: null, error: true }); }
     })();
     return () => { controller.abort(); pageAbort.current?.abort(); };
-  }, [days, requestKey]);
+  }, [basePath, days, requestKey]);
   useEffect(() => {
     const focused = () => { if (!loading && !logoutBusy && document.visibilityState !== "hidden") setRefresh(value => value + 1); };
     window.addEventListener("focus", focused);
@@ -166,7 +167,7 @@ export function Dashboard(props: DashboardProps) {
     const current = generation.current;
     setPage({ key: requestKey, busy: true, error: false });
     try {
-      const response = await fetch(`/api/account/usage?days=${days}&cursor=${encodeURIComponent(data.recent.nextCursor)}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
+      const response = await fetch(`${basePath}/api/account/usage?days=${days}&cursor=${encodeURIComponent(data.recent.nextCursor)}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal });
       if (current !== generation.current || controller.signal.aborted) return;
       if (response.status === 401) { callbacks.current.onUnauthorized(); return; }
       if (!response.ok) throw new Error("Usage unavailable");
@@ -223,6 +224,7 @@ export function Dashboard(props: DashboardProps) {
       </div>
       {passExam && <PassExamResults
         key={logoutBusy ? "signing-out" : passExamAccountId}
+        basePath={basePath}
         locale={locale}
         accountId={passExamAccountId}
         active={section === "passexam" && !logoutBusy}

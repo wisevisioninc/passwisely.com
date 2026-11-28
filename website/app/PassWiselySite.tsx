@@ -165,8 +165,11 @@ function PassExamLanding({
 
 export function PassWiselySite({
   initialDashboard = false, product = "passwisely",
-}: { initialDashboard?: boolean; product?: SiteProduct } = {}) {
+  basePath = product === "passexam" ? process.env.__NEXT_ROUTER_BASEPATH ?? "" : "",
+}: { initialDashboard?: boolean; product?: SiteProduct; basePath?: string } = {}) {
   const passExam = product === "passexam";
+  const homePath = basePath || "/";
+  const dashboardPath = `${basePath}/dashboard`;
   const localeKey = passExam ? "passexam_locale" : "pw_locale";
   const [locale, setLocale] = useState<Locale>("zh");
   const [authOpen, setAuthOpen] = useState(false);
@@ -196,6 +199,21 @@ export function PassWiselySite({
           ? "wechat"
           : "";
   const t = passExam ? { ...copy[locale], ...passExamCopy[locale] } : copy[locale];
+
+  const refreshAccount = useCallback(async () => {
+    const generation = ++accountRefreshGeneration.current;
+    try {
+      const response = await fetch(`${basePath}/api/account`, { credentials: "include", cache: "no-store" });
+      if (generation !== accountRefreshGeneration.current || sessionEnding.current) return;
+      if (response.status === 401) { setUser(null); setTransactions([]); return; }
+      if (!response.ok) return;
+      const payload = (await response.json()) as { user: User; transactions: Transaction[] };
+      if (generation !== accountRefreshGeneration.current || sessionEnding.current) return;
+      setUser(payload.user);
+      setTransactions(payload.transactions);
+      if (initialDashboard) setDashboardRefreshRevision(value => value + 1);
+    } catch { /* A failed refresh does not replace the last server snapshot. */ }
+  }, [basePath, initialDashboard]);
 
   useEffect(() => {
     if (!activeModal) return;
@@ -263,7 +281,7 @@ export function PassWiselySite({
           : "en";
     queueMicrotask(() => setLocale(nextLocale));
     document.documentElement.lang = nextLocale === "zh" ? "zh-CN" : "en";
-    if (!initialDashboard) void refreshAccount();
+    if (!initialDashboard) queueMicrotask(() => void refreshAccount());
     const params = new URLSearchParams(window.location.search);
     const fragment = new URLSearchParams(
       window.location.hash.replace(/^#/, ""),
@@ -285,20 +303,20 @@ export function PassWiselySite({
       );
     } else if (["return", "success"].includes(params.get("payment") || "")) {
       // A provider return is navigation, never proof that an order was paid.
-      if (!initialDashboard) window.location.replace("/dashboard?payment=return");
+      if (!initialDashboard) window.location.replace(`${dashboardPath}?payment=return`);
       else queueMicrotask(() => setNotice(nextLocale === "zh"
         ? "已返回账户，请以最新积分和订单状态为准。"
         : "Back to your account. Check your refreshed balance and order status."));
     } else if (params.get("login") === "1") {
       queueMicrotask(() => { setAuthMode("login"); setAuthOpen(true); });
     }
-  }, [initialDashboard, localeKey]);
+  }, [dashboardPath, initialDashboard, localeKey, refreshAccount]);
 
   useEffect(() => {
     if (!wechatPayment) return;
     const poll = window.setInterval(async () => {
       const response = await fetch(
-        `/api/payments/status/${encodeURIComponent(wechatPayment.orderId)}`,
+        `${basePath}/api/payments/status/${encodeURIComponent(wechatPayment.orderId)}`,
         { credentials: "include" },
       );
       if (!response.ok) return;
@@ -313,11 +331,11 @@ export function PassWiselySite({
       }
     }, 2000);
     return () => window.clearInterval(poll);
-  }, [wechatPayment, locale]);
+  }, [basePath, wechatPayment, locale, refreshAccount]);
 
   useEffect(() => {
-    if (accountOpen) void refreshAccount();
-  }, [accountOpen]);
+    if (accountOpen) queueMicrotask(() => void refreshAccount());
+  }, [accountOpen, refreshAccount]);
 
   useEffect(() => {
     // Dashboard owns its single authenticated usage request and refresh cycle.
@@ -325,7 +343,7 @@ export function PassWiselySite({
     const refresh = () => { if (!sessionEnding.current) void refreshAccount(); };
     window.addEventListener("focus", refresh);
     return () => window.removeEventListener("focus", refresh);
-  }, [initialDashboard]);
+  }, [initialDashboard, refreshAccount]);
 
   const receiveDashboardUser = useCallback((snapshot: User) => {
     if (!sessionEnding.current) setUser(snapshot);
@@ -335,23 +353,8 @@ export function PassWiselySite({
     accountRefreshGeneration.current++;
     setUser(null);
     setTransactions([]);
-    window.location.replace("/?login=1");
-  }, []);
-
-  async function refreshAccount() {
-    const generation = ++accountRefreshGeneration.current;
-    try {
-      const response = await fetch("/api/account", { credentials: "include", cache: "no-store" });
-      if (generation !== accountRefreshGeneration.current || sessionEnding.current) return;
-      if (response.status === 401) { setUser(null); setTransactions([]); return; }
-      if (!response.ok) return;
-      const payload = (await response.json()) as { user: User; transactions: Transaction[] };
-      if (generation !== accountRefreshGeneration.current || sessionEnding.current) return;
-      setUser(payload.user);
-      setTransactions(payload.transactions);
-      if (initialDashboard) setDashboardRefreshRevision(value => value + 1);
-    } catch { /* A failed refresh does not replace the last server snapshot. */ }
-  }
+    window.location.replace(`${homePath}?login=1`);
+  }, [homePath]);
 
   function chooseLocale(next: Locale) {
     setLocale(next);
@@ -365,7 +368,7 @@ export function PassWiselySite({
     setNotice("");
     const form = new FormData(event.currentTarget);
     try {
-      const response = await fetch(`/api/auth/${authMode}`, {
+      const response = await fetch(`${basePath}/api/auth/${authMode}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         credentials: "include",
@@ -379,7 +382,7 @@ export function PassWiselySite({
       accountRefreshGeneration.current++;
       setUser(payload.user);
       setAuthOpen(false);
-      window.location.assign("/dashboard");
+      window.location.assign(dashboardPath);
     } catch {
       setNotice(locale === "zh" ? "连接失败，请重试。" : "Could not connect. Please try again.");
     } finally { setBusy(false); }
@@ -390,7 +393,7 @@ export function PassWiselySite({
     setBusy(true);
     setNotice("");
     const form = new FormData(event.currentTarget);
-    const response = await fetch("/api/auth/forgot-password", {
+    const response = await fetch(`${basePath}/api/auth/forgot-password`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ email: form.get("email") }),
@@ -418,7 +421,7 @@ export function PassWiselySite({
     }
     const isRecovery = authMode === "reset";
     const response = await fetch(
-      isRecovery ? "/api/auth/reset-password" : "/api/auth/change-password",
+      `${basePath}/api/auth/${isRecovery ? "reset-password" : "change-password"}`,
       {
         method: "POST",
         headers: {
@@ -452,13 +455,13 @@ export function PassWiselySite({
     sessionEnding.current = true;
     accountRefreshGeneration.current++;
     try {
-      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "include", cache: "no-store" });
+      const response = await fetch(`${basePath}/api/auth/logout`, { method: "POST", credentials: "include", cache: "no-store" });
       if (!response.ok) throw new Error("Sign-out unavailable");
       accountRefreshGeneration.current++;
       setUser(null);
       setTransactions([]);
       setAccountOpen(false);
-      if (initialDashboard) window.location.replace("/");
+      if (initialDashboard) window.location.replace(homePath);
     } catch {
       sessionEnding.current = false;
       setNotice(locale === "zh" ? "退出失败，请重试。" : "Could not sign out. Please try again.");
@@ -476,7 +479,7 @@ export function PassWiselySite({
   }
 
   function openAccount(mode: "login" | "register") {
-    if (user) window.location.assign("/dashboard");
+    if (user) window.location.assign(dashboardPath);
     else {
       setAuthMode(mode);
       setAuthOpen(true);
@@ -492,7 +495,7 @@ export function PassWiselySite({
       ? "暂未确认支付发起结果。若已付款，请先查看账户积分或联系支持，避免重复付款。"
       : "Payment initiation could not be confirmed. If you paid, check your credits or contact support before paying again.";
     try {
-      const response = await fetch("/api/checkout", {
+      const response = await fetch(`${basePath}/api/checkout`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ packId: paymentPack, provider }),
@@ -536,8 +539,9 @@ export function PassWiselySite({
 
   return (
     <div id="top" className="passwisely-site">
-      {initialDashboard ? <DeferredViewBoundary kind="dashboard" locale={locale}><Suspense fallback={<main className="pw-container" aria-busy="true"><p role="status">{locale === "zh" ? "正在加载控制台…" : "Loading dashboard…"}</p></main>}><Dashboard
+      {initialDashboard ? <DeferredViewBoundary kind="dashboard" locale={locale} basePath={basePath}><Suspense fallback={<main className="pw-container" aria-busy="true"><p role="status">{locale === "zh" ? "正在加载控制台…" : "Loading dashboard…"}</p></main>}><Dashboard
         product={product}
+        basePath={basePath}
         locale={locale}
         onLocale={chooseLocale}
         onAccount={() => setAccountOpen(true)}
@@ -811,7 +815,7 @@ export function PassWiselySite({
             </button>
             <h2>{locale === "zh" ? "微信扫码支付" : "Scan with WeChat"}</h2>
             <div className="wechat-qr">
-              <DeferredViewBoundary kind="qr" locale={locale}>
+              <DeferredViewBoundary kind="qr" locale={locale} basePath={basePath}>
               <Suspense fallback={<p role="status" style={{ width: 224, minHeight: 224 }}>{locale === "zh" ? "正在生成二维码…" : "Preparing QR code…"}</p>}>
                 <QRCodeSVG value={wechatPayment.url} size={224} level="M" />
               </Suspense>

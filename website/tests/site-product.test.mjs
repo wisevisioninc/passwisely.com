@@ -77,7 +77,7 @@ test("database, origin and checkout use only their product configuration", () =>
   const same = modules({ ...wise, ...exam, PASSEXAM_SUPABASE_URL: wise.SUPABASE_URL + "/", PASSEXAM_PUBLIC_SITE_URL: wise.PUBLIC_SITE_URL + "/" });
   assert.equal(same.getSupabaseConfig().url, wise.SUPABASE_URL);
   assert.throws(same.getPublicSiteOrigin, /independent PUBLIC_SITE_URL/);
-  assert.throws(modules({ ...exam, PASSEXAM_PUBLIC_SITE_URL: "https://passwisely.cn" }).getPublicSiteOrigin, /own public origin/);
+  assert.throws(modules({ ...exam, PASSEXAM_PUBLIC_SITE_URL: "https://passwisely.cn" }).getPublicSiteOrigin, /requires the \/passexam path/);
 });
 
 test("PassExam accesses only its own tables and RPCs on a shared HTTPS project", async t => {

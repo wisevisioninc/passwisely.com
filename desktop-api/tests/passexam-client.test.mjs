@@ -12,6 +12,7 @@ const image = { bytes: Buffer.from("local screenshot fixture"), mediaType: "imag
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const examApi = "https://exam.example.invalid/api";
 const wiseApi = "https://wise.example.invalid/api";
+const sharedExamApi = "https://passwisely.com/passexam/api";
 const isIdentityCheck = url => url === `${examApi}/passexam/product`;
 const encryptedSession = token => JSON.stringify({ encryptedToken: Buffer.from(`encrypted:${token}`).toString("base64") });
 const passExamStorage = api => `/fixture-only/account-passexam-${createHash("sha256").update(api).digest("hex")}.json`;
@@ -30,8 +31,12 @@ test("PassExam accepts only an explicit API base and packaged configuration igno
   assert.equal(getPassExamApiBase(true), examApi);
   assert.equal(getPassExamApiBase(false), "http://127.0.0.1:4389/api");
   assert.equal(validatePassExamApiBase("HTTPS://EXAM.EXAMPLE.INVALID:443/api/"), examApi);
+  assert.equal(validatePassExamApiBase("HTTPS://PASSWISELY.COM:443/passexam/api/"), sharedExamApi);
+  assert.equal(validatePassExamApiBase("https://passexam.passwisely.com/api"), "https://passexam.passwisely.com/api");
   for (const value of ["", "http://127.0.0.1/api", "http://exam.example.invalid/api", "https://example.invalid",
-    "https://name:password@example.invalid/api", "https://exam.example.invalid/api?", "https://exam.example.invalid/api#"]) {
+    "https://name:password@example.invalid/api", "https://exam.example.invalid/api?", "https://exam.example.invalid/api#",
+    "https://passwisely.com/api", "https://passwisely.com/passexam/../api", "https://passwisely.com:444/passexam/api",
+    "https://passwisely.com./api", "https://www.passwisely.com/api", "https://passwisely.cn/api", "https://api.passwisely.com/api"]) {
     assert.throws(() => validatePassExamApiBase(value), /PassExam|PASSEXAM/);
   }
   const onlyWise = createProductionTsLoader({
@@ -39,6 +44,53 @@ test("PassExam accepts only an explicit API base and packaged configuration igno
     mocks: { "node:fs": { readFileSync: () => { throw new Error("missing"); } } },
   })(source("passexam/serviceEndpoint.ts"));
   assert.throws(() => onlyWise.getPassExamApiBase(false), /PassExam/);
+});
+
+test("PassExam's packaged shared-site endpoint keeps desktop calls and account links under /passexam", async t => {
+  const sessionFile = passExamStorage(sharedExamApi);
+  let stored = "{}";
+  const fixture = createProductionTsLoader({
+    env: { PASSWISELY_API_URL: wiseApi, PASSEXAM_API_URL: examApi },
+    mocks: {
+      electron: { app: { getPath: () => "/fixture-only" }, safeStorage },
+      "node:fs": {
+        readFileSync(file) {
+          if (file.endsWith("/service-config.json")) return JSON.stringify({ apiBase: sharedExamApi });
+          assert.equal(file, sessionFile);
+          return stored;
+        },
+        mkdirSync() {},
+        chmodSync() {},
+        writeFileSync(file, data) { assert.equal(file, sessionFile); stored = data; },
+      },
+    },
+  });
+  const { getPassExamApiBase } = fixture(source("passexam/serviceEndpoint.ts"));
+  const { AccountService } = fixture(source("account.ts"));
+  const user = { id: "exam-user", email: "practice@example.invalid", locale: "en", credits: 20 };
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    const authorization = new Headers(init.headers).get("authorization");
+    calls.push([url, init.method || "GET", authorization]);
+    if (url === `${sharedExamApi}/passexam/product`) return Response.json({ product: "passexam" });
+    if (url === `${sharedExamApi}/auth/login`) return Response.json({ user, token: "exam-session" });
+    if (url === `${sharedExamApi}/desktop/passexam`) return Response.json({ results: [] });
+    assert.fail(`Unexpected desktop request ${url}`);
+  });
+  const account = new AccountService(undefined, getPassExamApiBase(true));
+  assert.equal(account.getAccountUrl(), "https://passwisely.com/passexam/dashboard");
+  assert.deepEqual(await account.login(user.email, "fixture1234"), { success: true, user });
+  const signal = new AbortController().signal;
+  assert.deepEqual(await account.getPassExamResults(signal), []);
+  assert.equal(await account.uploadPassExamScreenshot(image, signal), "accepted");
+  const productCheck = [`${sharedExamApi}/passexam/product`, "GET", null];
+  assert.deepEqual(calls, [
+    productCheck, [`${sharedExamApi}/auth/login`, "POST", null],
+    productCheck, [`${sharedExamApi}/desktop/passexam`, "GET", "Bearer exam-session"],
+    productCheck, [`${sharedExamApi}/desktop/passexam`, "POST", "Bearer exam-session"],
+  ]);
 });
 
 test("PassExam reads only endpoint-bound encrypted sessions and rejects a mismatched server", async t => {

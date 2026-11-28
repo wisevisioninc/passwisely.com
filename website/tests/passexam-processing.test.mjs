@@ -238,7 +238,7 @@ test("the PassExam history route uses the same account for web cookies and deskt
   const bobWeb = `pe_web_${"b".repeat(43)}`;
   const users = new Map([[aliceWeb, "alice"], [aliceDesktop, "alice"], [bobWeb, "bob"]]);
   const auth = createProductionTsLoader({ mocks: {
-    "cloudflare:workers": { env: { SITE_PRODUCT: "passexam" } },
+    "cloudflare:workers": { env: { SITE_PRODUCT: "passexam", PASSEXAM_PUBLIC_SITE_URL: "https://passwisely.com/passexam" } },
     "next/headers": { cookies: async () => ({
       get: name => cookieJar.has(name) ? { value: cookieJar.get(name) } : undefined,
       set: (name, value) => cookieJar.set(name, value),

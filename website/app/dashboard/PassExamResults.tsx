@@ -3,6 +3,7 @@ import type { PassExamResult } from "@/lib/passexam-store";
 
 interface Props {
   locale: "zh" | "en";
+  basePath?: string;
   accountId?: string;
   active: boolean;
   accountLoading: boolean;
@@ -72,7 +73,7 @@ function mergeHistory(previous: ResultsHistory | undefined, page: ResultsPage, e
 }
 
 export function PassExamResults({
-  locale, accountId, active, accountLoading, onOpen, onRetryAccount, onUnauthorized,
+  locale, basePath = "", accountId, active, accountLoading, onOpen, onRetryAccount, onUnauthorized,
 }: Props) {
   const zh = locale === "zh";
   const [state, setState] = useState<LoadState>({});
@@ -116,7 +117,7 @@ export function PassExamResults({
       pending = true;
       setPendingRead(earlier ? "earlier" : "latest");
       try {
-        const url = "/api/account/passexam" + (earlier ? `?cursor=${encodeURIComponent(cursor)}` : "");
+        const url = `${basePath}/api/account/passexam` + (earlier ? `?cursor=${encodeURIComponent(cursor)}` : "");
         const response = await fetch(url, {
           credentials: "same-origin",
           cache: "no-store",
@@ -177,7 +178,7 @@ export function PassExamResults({
       clearTimer();
       lastRequest?.abort();
     };
-  }, [accountId, accountLoading, active, onUnauthorized]);
+  }, [accountId, accountLoading, active, basePath, onUnauthorized]);
 
   const date = new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", {
     dateStyle: "medium",

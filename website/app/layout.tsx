@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
-import { getPublicSiteOrigin } from "@/lib/public-site";
+import { getPublicSiteBaseUrl, getPublicSiteOrigin } from "@/lib/public-site";
 import { getSiteProduct } from "@/lib/site-product";
 import "./globals.css";
 
-const metadataBase = new URL(getPublicSiteOrigin());
+const product = getSiteProduct();
+const metadataBase = new URL(product === "passexam" ? getPublicSiteBaseUrl() : getPublicSiteOrigin());
 
-export const metadata: Metadata = getSiteProduct() === "passexam" ? {
+export const metadata: Metadata = product === "passexam" ? {
   metadataBase,
   title: { default: "PassExam", template: "%s · PassExam" },
   description: "A private workspace for reviewing your practice questions and reference answers.",

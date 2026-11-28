@@ -15,6 +15,7 @@ import {
   revokePassExamSession,
   type PassExamSessionKind,
 } from "./passexam-auth";
+import { getPublicSiteBaseUrl } from "./public-site";
 import { getSiteProduct } from "./site-product";
 
 const DESKTOP_SESSION_SECONDS = 60 * 60 * 24 * 30;
@@ -117,7 +118,7 @@ export async function createPassExamWebSession(token: string): Promise<void> {
     httpOnly: true,
     secure: process.env.NODE_ENV !== "development",
     sameSite: "lax",
-    path: "/",
+    path: new URL(getPublicSiteBaseUrl()).pathname,
     maxAge: PASS_EXAM_SESSION_SECONDS,
   });
 }
@@ -152,7 +153,7 @@ export async function clearSession(request?: Request): Promise<void> {
       httpOnly: true,
       secure: process.env.NODE_ENV !== "development",
       sameSite: "lax",
-      path: "/",
+      path: new URL(getPublicSiteBaseUrl()).pathname,
       maxAge: 0,
     });
     return;

@@ -1,5 +1,5 @@
 import { getCurrentUser, jsonError } from "@/lib/auth";
-import { getPublicSiteOrigin } from "@/lib/public-site";
+import { getPublicSiteBaseUrl } from "@/lib/public-site";
 import { createAlipayPagePayment } from "@/lib/payments/alipay";
 import { getAlipayConfig, getWechatPayConfig } from "@/lib/payments/config";
 import {
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
   }
   let origin: string;
   try {
-    origin = getPublicSiteOrigin();
+    origin = getPublicSiteBaseUrl();
     // Missing local configuration is known before any order or provider call.
     if (provider === "alipay") getAlipayConfig();
     else getWechatPayConfig();

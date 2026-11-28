@@ -2,6 +2,7 @@ import type { NativeCaptureSession } from "../shared/captureSession";
 import { getServiceEndpoints } from "./serviceEndpoints";
 import type { CreditBalanceDetails } from "../shared/billing";
 import { app, safeStorage } from "electron";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_TRANSCRIPTION_PROFILE, getTranscriptionProfile, getDeepgramTranscriptionProfile } from "./live/transcription";
@@ -54,13 +55,26 @@ function isPassExamResult(value: unknown): value is PassExamResult {
 
 export class AccountService {
   private invalidated = false;
-  constructor(private readonly authenticationLost: () => void = () => {}) {}
-  private readonly endpoints = getServiceEndpoints();
-  private readonly filePath = path.join(app.getPath("userData"), "account.json");
+  private readonly endpoints: { apiBase: string; accountUrl: string };
+  private readonly filePath: string;
   private readonly resumeHistoryPath = path.join(
     app.getPath("userData"),
     "resume-agent-history.json",
   );
+
+  constructor(
+    private readonly authenticationLost: () => void = () => {},
+    private readonly passExamApiBase?: string,
+  ) {
+    if (passExamApiBase) {
+      this.endpoints = { apiBase: passExamApiBase, accountUrl: passExamApiBase.replace(/\/api$/, "/dashboard") };
+      const endpointId = createHash("sha256").update(passExamApiBase).digest("hex");
+      this.filePath = path.join(app.getPath("userData"), `account-passexam-${endpointId}.json`);
+    } else {
+      this.endpoints = getServiceEndpoints();
+      this.filePath = path.join(app.getPath("userData"), "account.json");
+    }
+  }
 
   private read(): StoredAccount {
     try {
@@ -91,7 +105,7 @@ export class AccountService {
         return "";
       }
     }
-    return stored.plainToken || "";
+    return this.passExamApiBase ? "" : stored.plainToken || "";
   }
 
   private setToken(token: string): void {
@@ -99,6 +113,8 @@ export class AccountService {
       this.write({
         encryptedToken: safeStorage.encryptString(token).toString("base64"),
       });
+    } else if (this.passExamApiBase) {
+      throw new AccountRequestError("PassExam requires encrypted session storage.", "passexam_storage_unavailable");
     } else {
       this.write({ plainToken: token });
     }
@@ -121,10 +137,25 @@ export class AccountService {
       requestToken = token;
       headers.set("authorization", `Bearer ${token}`);
     }
+    const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+    if (this.passExamApiBase) {
+      const identity = await fetch(`${this.passExamApiBase}/passexam/product`, {
+        headers: { accept: "application/json" },
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        signal,
+      });
+      if (!identity.ok || (await identity.json().catch(() => null))?.product !== "passexam") {
+        throw new AccountRequestError("The server has not identified itself as PassExam.", "passexam_wrong_service", identity.status);
+      }
+      signal.throwIfAborted();
+    }
     const response = await fetch(`${this.endpoints.apiBase}${endpoint}`, {
       ...init,
       headers,
-      signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+      signal,
+      ...(this.passExamApiBase ? { redirect: "error", credentials: "omit" } : {}),
     });
     const payload = (await response.json().catch(() => ({}))) as T & {
       error?: string;

@@ -83,6 +83,7 @@ test("shared registration and new-password policy enforces 8–32 characters wit
   const { validatePassword } = createProductionTsLoader({
     env: {},
     mocks: {
+      "cloudflare:workers": { env: {} },
       "next/headers": { cookies: async () => { throw new Error("No cookie access expected"); } },
       "@/lib/supabase": {},
     },

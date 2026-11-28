@@ -4,7 +4,8 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import ts from "typescript";
+import { fileURLToPath } from "node:url";
+import { createProductionTsLoader } from "../../desktop-api/tests/helpers/production-typescript.mjs";
 
 const sourceScript = new URL("../scripts/stage-runtime-env.mjs", import.meta.url);
 // Self-signed, synthetic test-only public certificate. Its private key is not retained.
@@ -61,17 +62,9 @@ function assertStaged(result) {
 }
 
 function runtimeConfig(values) {
-  return readFile(new URL("../lib/payments/config.ts", import.meta.url), "utf8").then(source => {
-    const code = ts.transpileModule(source, { compilerOptions: {
-      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
-    } }).outputText;
-    const loaded = { exports: {} };
-    new Function("require", "module", "exports", code)(name => {
-      assert.equal(name, "cloudflare:workers");
-      return { env: values };
-    }, loaded, loaded.exports);
-    return loaded.exports;
-  });
+  return createProductionTsLoader({ mocks: { "cloudflare:workers": { env: values } } })(
+    fileURLToPath(new URL("../lib/payments/config.ts", import.meta.url)),
+  );
 }
 
 const requiredWechatFixture = {

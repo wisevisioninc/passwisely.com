@@ -11,7 +11,7 @@ const PRIVATE_ERROR = "fixture-private-request-secret";
 const encoder = new TextEncoder();
 
 // Execute the real Worker and ingress helper; only its router is substituted.
-function application(router) {
+function application(router, environment = {}) {
   const cache = new Map();
   function load(relative) {
     const filename = path.resolve(website, relative);
@@ -23,6 +23,7 @@ function application(router) {
     const localRequire = name => {
       if (name === "vinext/server/app-router-entry") return { __esModule: true, default: { fetch: router } };
       if (name === "vinext/server/image-optimization") return imageOptimization;
+      if (name === "cloudflare:workers") return { env: environment };
       if (name.startsWith(".")) return load(path.relative(website, path.resolve(path.dirname(filename), name + ".ts")));
       throw new Error(`Unexpected Worker dependency ${name}`);
     };
@@ -32,8 +33,41 @@ function application(router) {
   const worker = load("worker/index.ts").default;
   const background = [];
   const ctx = { waitUntil(promise) { background.push(promise); }, passThroughOnException() {} };
-  return { fetch: request => worker.fetch(request, {}, ctx), background };
+  return { fetch: request => worker.fetch(request, environment, ctx), background };
 }
+
+test("PassExam ingress routes only its own product features and skips PassWisely metrics", async () => {
+  const routed = [];
+  const app = application(request => {
+    routed.push(new URL(request.url).pathname);
+    return new Response(null, { status: 204 });
+  }, {
+    SITE_PRODUCT: "passexam",
+    SUPABASE_URL: "https://wise-db.test",
+    SUPABASE_SECRET_KEY: "unused-fixture-wise-key",
+  });
+  const passExamPaths = [
+    "/", "/dashboard", "/api/passexam/product", "/api/auth/login", "/api/account/passexam",
+    "/api/desktop/passexam", "/api/ai/chat/completions", "/api/checkout", "/api/credits/consume",
+    "/api/payments/alipay/notify", "/api/payments/wechat/notify", "/api/payments/status/abc-123",
+    "/assets/bundle.js", "/_next/static/app.css",
+  ];
+  for (const pathname of passExamPaths) {
+    assert.equal((await app.fetch(new Request("https://exam.test" + pathname))).status, 204);
+  }
+  for (const pathname of [
+    "/admin", "/api/admin/health", "/api/admin/upload", "/api/download/mac-arm64",
+    "/api/track-download/mac-arm64", "/api/desktop/deepgram/token", "/api/desktop/recall/upload-token",
+    "/api/resume/agents", "/api/stripe/webhook", "/api/%61dmin/upload",
+  ]) {
+    assert.equal((await app.fetch(new Request("https://exam.test" + pathname))).status, 404);
+  }
+  assert.deepEqual(routed, passExamPaths);
+  assert.deepEqual(app.background, []);
+
+  const badConfig = application(() => assert.fail("Unknown product must not route"), { SITE_PRODUCT: "wrong" });
+  assert.equal((await badConfig.fetch(new Request("https://exam.test/"))).status, 503);
+});
 
 function networkInput(chunks, options = {}) {
   const state = { pulls: 0, cancels: 0, ended: false };

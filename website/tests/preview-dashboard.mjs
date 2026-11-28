@@ -1,6 +1,7 @@
 /**
  * Browser QA with the actual PassWiselySite/Dashboard and synthetic API transport.
  * Run with the repo's Node runtime: node website/tests/preview-dashboard.mjs
+ * Add --passexam to preview the standalone PassExam product.
  * Open the printed 127.0.0.1 URL. ?scenario=success|empty|error|unauthorized selects
  * deterministic fixtures. No production credentials, providers, payments, or DB.
  * The temporary compiled output is removed on SIGINT/SIGTERM or server close.
@@ -17,6 +18,7 @@ const website = fileURLToPath(new URL("..", import.meta.url));
 const repo = path.dirname(website);
 const require = createRequire(path.join(website, "package.json"));
 const { build } = require("esbuild");
+const product = process.argv.includes("--passexam") ? "passexam" : "passwisely";
 const temporary = await mkdtemp(path.join(tmpdir(), "passwisely-dashboard-preview-"));
 const cookieName = "pw_dashboard_preview_case";
 const contentTypes = { ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".woff2": "font/woff2", ".png": "image/png", ".ico": "image/x-icon" };
@@ -36,7 +38,7 @@ async function cleanup(exitCode = 0) {
 
 try {
   const entry = path.join(temporary, "entry.tsx");
-  await writeFile(entry, `import { createRoot } from ${JSON.stringify(require.resolve("react-dom/client"))};\nimport { PassWiselySite } from ${JSON.stringify(path.join(website, "app/PassWiselySite.tsx"))};\nimport ${JSON.stringify(path.join(website, "app/globals.css"))};\ncreateRoot(document.getElementById("root")!).render(<PassWiselySite initialDashboard={window.location.pathname === "/dashboard"} />);\n`);
+  await writeFile(entry, `import { createRoot } from ${JSON.stringify(require.resolve("react-dom/client"))};\nimport { PassWiselySite } from ${JSON.stringify(path.join(website, "app/PassWiselySite.tsx"))};\nimport ${JSON.stringify(path.join(website, "app/globals.css"))};\ncreateRoot(document.getElementById("root")!).render(<PassWiselySite product={${JSON.stringify(product)}} initialDashboard={window.location.pathname === "/dashboard"} />);\n`);
   const output = path.join(temporary, "out");
   await build({
     entryPoints: [entry], outdir: output, entryNames: "preview", assetNames: "assets/[name]-[hash]",
@@ -137,7 +139,8 @@ try {
   process.once("SIGINT", () => void cleanup());
   process.once("SIGTERM", () => void cleanup());
   server.once("close", () => void cleanup());
-  console.log(JSON.stringify({ url: `http://127.0.0.1:${address.port}/dashboard?scenario=success`, purpose: "Actual PassWiselySite with synthetic local-only transport. No production account, keys, providers, or payments.", pid: process.pid, temporaryOutput: temporary }));
+  const dashboardHash = product === "passexam" ? "#passexam" : "";
+  console.log(JSON.stringify({ url: `http://127.0.0.1:${address.port}/dashboard?scenario=success${dashboardHash}`, product, purpose: "Actual dashboard with synthetic local-only transport. No production account, keys, providers, or payments.", pid: process.pid, temporaryOutput: temporary }));
 } catch (error) {
   console.error(error instanceof Error ? error.message : "Preview initialization failed.");
   await cleanup(1);

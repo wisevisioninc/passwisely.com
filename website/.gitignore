@@ -42,6 +42,7 @@ next-env.d.ts
 /dist/
 /.wrangler/
 /.wise-data/
+/.passexam-data/
 /outputs/
 /work/
 /payment/

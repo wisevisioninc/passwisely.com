@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { getApiUserId } from "@/lib/auth";
 import { passExamStore } from "@/lib/passexam-store";
+import { getSiteProduct } from "@/lib/site-product";
 
 const PAGE_SIZE = 30;
 const headers = { "cache-control": "no-store, private", vary: "Cookie, Authorization" };
@@ -26,6 +27,7 @@ function parseCursor(value: string): { createdAt: string; id: string } | null {
 
 export async function GET(request: Request): Promise<Response> {
   try {
+    if (getSiteProduct() !== "passexam") return Response.json({ error: "Not found." }, { status: 404, headers });
     const userId = await getApiUserId(request);
     if (!userId) return Response.json({ error: "Authentication required." }, { status: 401, headers });
 

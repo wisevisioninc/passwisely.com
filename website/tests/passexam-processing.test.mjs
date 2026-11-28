@@ -11,6 +11,7 @@ const endpoint = "https://passexam.test/api/desktop/passexam";
 const screenshot = (number) => Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, number);
 const question = "## 原题\n\n请计算  2 + 2。\n\n- 保留两位小数。";
 const answerMarkdown = "**4.00**\n\n2 + 2 等于 4。";
+const passExamProduct = { getSiteProduct: () => "passexam" };
 
 function request(body, { user = "one", mime = "image/png", signal } = {}) {
   const headers = {};
@@ -78,6 +79,7 @@ function setup(model, { saveImage = true } = {}) {
   const service = createProductionTsLoader()(servicePath);
   const route = createProductionTsLoader({ mocks: {
     "@/lib/auth": { getApiUserId: async (stream) => stream.headers.get("authorization")?.slice(7) || null },
+    "@/lib/site-product": passExamProduct,
     "@/lib/passexam": service,
     "@/lib/passexam-store": { passExamStore },
     "../../ai/chat/completions/route": { POST: async outer => {
@@ -234,6 +236,7 @@ test("the PassExam history route uses the same account for web cookies and deskt
   const desktopSessions = new Map();
   const users = new Map([["alice-access", "alice"], ["bob-access", "bob"]]);
   const auth = createProductionTsLoader({ mocks: {
+    "cloudflare:workers": { env: { SITE_PRODUCT: "passexam" } },
     "next/headers": { cookies: async () => ({
       get: name => cookieJar.has(name) ? { value: cookieJar.get(name) } : undefined,
       set: (name, value) => cookieJar.set(name, value),
@@ -263,6 +266,7 @@ test("the PassExam history route uses the same account for web cookies and deskt
   const aliceResult = { id: "alice-question", questionMarkdown: question, answerMarkdown, createdAt: "2026-11-28T00:00:00Z" };
   const { GET } = createProductionTsLoader({ mocks: {
     "@/lib/auth": auth,
+    "@/lib/site-product": passExamProduct,
     "@/lib/passexam": createProductionTsLoader()(servicePath),
     "@/lib/passexam-store": { passExamStore: { listResults: async userId => userId === "alice" ? [aliceResult] : [] } },
     "../../ai/chat/completions/route": { POST: () => assert.fail("reading history must not call a model") },

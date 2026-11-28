@@ -10,6 +10,7 @@ import {
 } from "@/lib/payments/catalog";
 import { createPurchase } from "@/lib/payments/orders";
 import { createWechatNativePayment } from "@/lib/payments/wechat";
+import { getSiteProductName } from "../../../lib/site-product";
 
 // Keep the method rejection explicit and complete; GET never creates a purchase.
 export function GET() {
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
   const purchase = await createPurchase({ userId: user.id, packId, provider });
 
   try {
-    const description = `PassWisely ${pack.name}`;
+    const description = `${getSiteProductName()} ${pack.name}`;
     if (provider === "alipay") {
       const payment = await createAlipayPagePayment({
         origin,

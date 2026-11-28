@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { readProductSetting } from "./site-product";
 import {
   AI_PROVIDER_CATALOG,
   AiProvider,
@@ -17,30 +17,23 @@ export interface DefaultAiConfig {
   source: "supabase" | "environment";
 }
 
-type Environment = Record<string, string | undefined>;
 type SettingRow = { key: string; value: string };
 
 let cachedConfig: { expiresAt: number; value: DefaultAiConfig } | null = null;
 
-function runtimeEnv(): Environment {
-  return env as unknown as Environment;
-}
-
 function environmentApiKey(provider: AiProvider): string {
-  const values = runtimeEnv();
   return (
     AI_PROVIDER_CATALOG[provider].keyEnvs
-      .map((name) => values[name]?.trim() || "")
+      .map((name) => readProductSetting(name)?.trim() || "")
       .find(Boolean) || ""
   );
 }
 
 function environmentFallback(): DefaultAiConfig {
-  const values = runtimeEnv();
-  const requestedProvider = values.AI_DEFAULT_PROVIDER?.trim();
+  const requestedProvider = readProductSetting("AI_DEFAULT_PROVIDER")?.trim();
   const provider = isAiProvider(requestedProvider) ? requestedProvider : "kimi";
   const definition = AI_PROVIDER_CATALOG[provider];
-  const requestedModel = values.AI_DEFAULT_MODEL?.trim();
+  const requestedModel = readProductSetting("AI_DEFAULT_MODEL")?.trim();
   const model = isSafeModelName(requestedModel)
     ? requestedModel
     : definition.defaultModel;
@@ -49,7 +42,7 @@ function environmentFallback(): DefaultAiConfig {
     model,
     apiKey: environmentApiKey(provider),
     origin: provider === "openai"
-      ? openAiChatOrigin(values.OPENAI_BASE_URL)
+      ? openAiChatOrigin(readProductSetting("OPENAI_BASE_URL"))
       : definition.origin,
     source: "environment",
   };
@@ -90,7 +83,7 @@ export async function getDefaultAiConfig(): Promise<DefaultAiConfig> {
       model,
       apiKey,
       origin: provider === "openai"
-        ? openAiChatOrigin(settings.ai_base_url_openai || runtimeEnv().OPENAI_BASE_URL)
+        ? openAiChatOrigin(settings.ai_base_url_openai || readProductSetting("OPENAI_BASE_URL"))
         : definition.origin,
       source: rows.length ? "supabase" : "environment",
     };

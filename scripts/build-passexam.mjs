@@ -9,9 +9,13 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const source = path.join(root, "electron", "passexam");
 const appDir = path.join(root, "dist-electron", "passexam");
 const stageOnly = process.argv[2] === "--stage";
+const configuredApiBase = process.env.PASSEXAM_API_URL;
 
 if (!stageOnly && process.platform !== "darwin") {
   throw new Error("Build the PassExam macOS app on a Mac.");
+}
+if (!stageOnly && !configuredApiBase?.trim()) {
+  throw new Error("Set PASSEXAM_API_URL to the PassExam HTTPS API base before packaging.");
 }
 
 rmSync(appDir, { recursive: true, force: true });
@@ -23,13 +27,19 @@ execFileSync(process.execPath, [
 for (const file of ["window.html", "window.js", "window.css"]) {
   copyFileSync(path.join(source, file), path.join(appDir, "electron", "passexam", file));
 }
+if (configuredApiBase !== undefined) {
+  const compiled = path.join(appDir, "electron", "passexam");
+  const { validatePassExamApiBase } = require(path.join(compiled, "serviceEndpoint.js"));
+  const apiBase = validatePassExamApiBase(configuredApiBase, stageOnly);
+  writeFileSync(path.join(compiled, "service-config.json"), JSON.stringify({ apiBase }) + "\n");
+}
 
 writeFileSync(path.join(appDir, "package.json"), JSON.stringify({
   name: "passexam",
   productName: "PassExam",
-  version: "0.2.0",
-  description: "Practice question capture and review with PassWisely",
-  author: "PassWisely",
+  version: "0.3.0",
+  description: "PassExam practice question capture and review",
+  author: "PassExam",
   main: "electron/passexam/main.js",
   private: true,
 }, null, 2) + "\n");
@@ -39,7 +49,7 @@ if (!stageOnly) {
   await build({
     projectDir: appDir,
     config: {
-      appId: "com.passwisely.passexam",
+      appId: "com.passexam.desktop",
       productName: "PassExam",
       directories: { output: path.join(root, "release", "passexam") },
       electronVersion: require("electron/package.json").version,
@@ -52,7 +62,6 @@ if (!stageOnly) {
       },
       mac: {
         category: "public.app-category.education",
-        icon: path.join(root, "assets", "icons", "mac", "icon.icns"),
         identity: null,
         notarize: false,
         extendInfo: {

@@ -1,9 +1,17 @@
 import type { Metadata } from "next";
 import { getPublicSiteOrigin } from "@/lib/public-site";
+import { getSiteProduct } from "@/lib/site-product";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  metadataBase: new URL(getPublicSiteOrigin()),
+const metadataBase = new URL(getPublicSiteOrigin());
+
+export const metadata: Metadata = getSiteProduct() === "passexam" ? {
+  metadataBase,
+  title: { default: "PassExam", template: "%s · PassExam" },
+  description: "A private workspace for reviewing your practice questions and reference answers.",
+  openGraph: { type: "website", siteName: "PassExam", title: "PassExam" },
+} : {
+  metadataBase,
   title: {
     default: "PassWisely — AI Interview Copilot",
     template: "%s · PassWisely",

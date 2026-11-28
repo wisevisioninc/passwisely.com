@@ -2,7 +2,7 @@
 
 PassWisely is an Electron desktop assistant for live conversation transcription, screenshots, text questions, and streaming AI answers. Programming solutions and the resume workspace remain available. Recall audio capture supports Apple Silicon macOS 14.2+ and Windows x64. Intel macOS 13+ uses a separate native ScreenCaptureKit / AVAudioEngine capture path with Deepgram realtime ASR; the Recall runtime itself remains unsupported on Intel. Linux has no live audio capture.
 
-[PassExam](docs/passexam.md) is a separate macOS app for capturing authorized practice questions and reviewing answers from the PassWisely server.
+[PassExam](docs/passexam.md) is a separate macOS app and web service for capturing authorized practice questions and reviewing answers with a PassExam account.
 
 ## Live conversation workspace
 

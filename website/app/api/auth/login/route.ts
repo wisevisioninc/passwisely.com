@@ -5,6 +5,7 @@ import {
   normalizeEmail,
 } from "@/lib/auth";
 import { getD1 } from "@/db";
+import { getSiteProduct } from "../../../../lib/site-product";
 import {
   adminRest,
   createConfirmedUser,
@@ -155,17 +156,19 @@ export async function POST(request: Request) {
   try {
     session = await signInWithPassword(email, password);
   } catch {
-    let legacy: LegacyLoginRow | null;
-    try {
-      legacy = await getD1()
-        .prepare(
-          `SELECT id, email, locale, credits, password_hash, password_salt
-           FROM users WHERE email = ?`,
-        )
-        .bind(email)
-        .first<LegacyLoginRow>();
-    } catch {
-      return jsonError("Account service is temporarily unavailable.", 503);
+    let legacy: LegacyLoginRow | null = null;
+    if (getSiteProduct() === "passwisely") {
+      try {
+        legacy = await getD1()
+          .prepare(
+            `SELECT id, email, locale, credits, password_hash, password_salt
+             FROM users WHERE email = ?`,
+          )
+          .bind(email)
+          .first<LegacyLoginRow>();
+      } catch {
+        return jsonError("Account service is temporarily unavailable.", 503);
+      }
     }
     if (legacy) {
       if (

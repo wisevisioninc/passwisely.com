@@ -1,22 +1,20 @@
-import { env } from "cloudflare:workers";
 import { cookies } from "next/headers";
+import { getSiteProduct, readProductSetting } from "./site-product";
 
-const COOKIE_NAME = "pw_admin";
 const SESSION_SECONDS = 60 * 60 * 12;
 const encoder = new TextEncoder();
 
-function environment(): Record<string, string | undefined> {
-  return env as unknown as Record<string, string | undefined>;
+function cookieName(): string {
+  return getSiteProduct() === "passexam" ? "pe_admin" : "pw_admin";
 }
 
 export function adminCredentials() {
-  const values = environment();
-  const development = process.env.NODE_ENV !== "production";
+  const development = getSiteProduct() === "passwisely" && process.env.NODE_ENV !== "production";
   return {
-    username: values.ADMIN_USERNAME?.trim() || (development ? "admin" : ""),
-    password: values.ADMIN_PASSWORD?.trim() || (development ? "admin" : ""),
+    username: readProductSetting("ADMIN_USERNAME")?.trim() || (development ? "admin" : ""),
+    password: readProductSetting("ADMIN_PASSWORD")?.trim() || (development ? "admin" : ""),
     secret:
-      values.ADMIN_SESSION_SECRET?.trim() ||
+      readProductSetting("ADMIN_SESSION_SECRET")?.trim() ||
       (development ? "passwisely-development-admin-secret" : ""),
   };
 }
@@ -64,7 +62,7 @@ export async function createAdminSession(): Promise<void> {
   }
   const expiresAt = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
   const payload = `admin.${expiresAt}`;
-  (await cookies()).set(COOKIE_NAME, `${payload}.${await signature(payload)}`, {
+  (await cookies()).set(cookieName(), `${payload}.${await signature(payload)}`, {
     httpOnly: true,
     secure: process.env.NODE_ENV !== "development",
     sameSite: "strict",
@@ -74,7 +72,7 @@ export async function createAdminSession(): Promise<void> {
 }
 
 export async function clearAdminSession(): Promise<void> {
-  (await cookies()).set(COOKIE_NAME, "", {
+  (await cookies()).set(cookieName(), "", {
     httpOnly: true,
     secure: process.env.NODE_ENV !== "development",
     sameSite: "strict",
@@ -84,7 +82,7 @@ export async function clearAdminSession(): Promise<void> {
 }
 
 export async function isAdminAuthenticated(): Promise<boolean> {
-  const value = (await cookies()).get(COOKIE_NAME)?.value || "";
+  const value = (await cookies()).get(cookieName())?.value || "";
   const parts = value.split(".");
   if (parts.length !== 3 || parts[0] !== "admin") return false;
   const expiresAt = Number(parts[1]);

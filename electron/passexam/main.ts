@@ -3,9 +3,9 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { AccountService } from "../account";
 import { captureDisplayThumbnail, physicalDisplaySize } from "../DisplayCapture";
-import { getServiceEndpoints } from "../serviceEndpoints";
 import { PassExamCaptureSession, type PassExamImage } from "./captureSession";
 import { WindowVisibilityController } from "../WindowVisibility";
+import { getPassExamApiBase } from "./serviceEndpoint";
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const SCREEN_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
@@ -14,16 +14,6 @@ app.setName("PassExam");
 const userData = path.join(app.getPath("appData"), "PassExam");
 mkdirSync(userData, { recursive: true });
 app.setPath("userData", userData);
-
-function secureDestination(): URL {
-  const endpoint = new URL(getServiceEndpoints().apiBase);
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname);
-  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash ||
-    (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && local))) {
-    throw new Error("PassExam requires an HTTPS PassWisely endpoint.");
-  }
-  return endpoint;
-}
 
 function trayIcon(active: boolean): Electron.NativeImage {
   const letters = ["11100", "10010", "10010", "11100", "10000", "10000", "10000"];
@@ -71,11 +61,11 @@ async function captureSelectedDisplay(displayId: number, signal: AbortSignal): P
 }
 
 function initialize(): void {
-  const destination = secureDestination();
+  const destination = getPassExamApiBase(app.isPackaged);
   const idleIcon = trayIcon(false);
   const tray = new Tray(idleIcon);
   const activeIcon = trayIcon(true);
-  const account = new AccountService(() => stop("登录已失效，已停止"));
+  const account = new AccountService(() => stop("登录已失效，已停止"), destination);
   const capture = new PassExamCaptureSession({
     capture: captureSelectedDisplay,
     upload: async (image, signal) => {
@@ -176,7 +166,7 @@ function initialize(): void {
         type: "warning",
         title: "PassExam",
         message: `开始采集「${displayName}」？`,
-        detail: `请仅采集你有权使用的练习材料。PassExam 最多每分钟截取一张该显示器的完整画面，上传至 ${destination.href}，由服务端调用大模型提取题目和生成答案。题目与答案保存在你的账号下。练习结束后，请在 PassExam 菜单中选择「结束本次采集」。`,
+        detail: `请仅采集你有权使用的练习材料。PassExam 最多每分钟截取一张该显示器的完整画面，上传至 ${destination}，由服务端调用大模型提取题目和生成答案。题目与答案保存在你的账号下。练习结束后，请在 PassExam 菜单中选择「结束本次采集」。`,
         buttons: ["取消", "同意并开始"],
         defaultId: 0,
         cancelId: 0,
@@ -297,6 +287,8 @@ function initialize(): void {
         return { success: true };
       }
       if (result.errorCode === "registration_closed") return { success: false, message: "注册暂时关闭，请稍后再试。" };
+      if (result.errorCode === "passexam_wrong_service") return { success: false, message: "当前服务器未识别为 PassExam。请确认服务配置。" };
+      if (result.errorCode === "passexam_storage_unavailable") return { success: false, message: "暂时无法安全保存 PassExam 登录状态。请检查系统钥匙串。" };
       if (registering && result.errorStatus === 409) return { success: false, message: "该邮箱已注册，请登录。" };
       if (result.errorCode === "invalid_password") return { success: false, message: "密码不正确。" };
       if (result.errorCode === "email_not_found") return { success: false, message: "该邮箱尚未注册。" };

@@ -7,6 +7,7 @@ const source = relative => fileURLToPath(new URL(relative, import.meta.url));
 function auth({ sessions = [{ user_id: "desktop-user" }], jwtUser = { id: "web-user" }, profile = true } = {}) {
   const calls = [];
   const mocks = {
+    "cloudflare:workers": { env: {} },
     "next/headers": { cookies: async () => ({ get: () => undefined, set() {} }) },
     "@/lib/supabase": {
       getAuthUser: async token => { calls.push(["auth-user", token]); if (!jwtUser) throw new Error("invalid"); return jwtUser; },
@@ -55,6 +56,7 @@ test("account reads keep returning the full profile for a desktop token, minus t
 test("a database failure is not reported as an expired session; a missing token is unauthenticated", async () => {
   const f = auth();
   const failing = createProductionTsLoader({ mocks: {
+    "cloudflare:workers": { env: {} },
     "next/headers": { cookies: async () => ({ get: () => undefined, set() {} }) },
     "@/lib/supabase": { getAuthUser: async () => { throw new Error("x"); }, getProfile: async () => null, adminRest: async () => { throw new Error("database unavailable"); }, refreshSession: async () => { throw new Error("x"); }, signOut: async () => {} },
   } })(source("../lib/auth.ts"));

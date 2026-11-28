@@ -2,6 +2,7 @@
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { stabilizeRequestBody } from "./request-body";
+import { getSiteProduct, type SiteEnvironment, type SiteProduct } from "../lib/site-product";
 
 interface Env {
   ASSETS: Fetcher;
@@ -23,6 +24,35 @@ interface ExecutionContext {
   passThroughOnException(): void;
 }
 
+const passExamRoutes = new Set([
+  "/",
+  "/dashboard",
+  "/api/account",
+  "/api/account/passexam",
+  "/api/account/usage",
+  "/api/ai/chat/completions",
+  "/api/auth/change-password",
+  "/api/auth/forgot-password",
+  "/api/auth/login",
+  "/api/auth/logout",
+  "/api/auth/register",
+  "/api/auth/reset-password",
+  "/api/checkout",
+  "/api/credits/consume",
+  "/api/desktop/passexam",
+  "/api/passexam/product",
+  "/api/payments/alipay/notify",
+  "/api/payments/wechat/notify",
+]);
+
+function isPassExamRoute(pathname: string): boolean {
+  if (pathname.includes("%")) return false;
+  const path = pathname.replace(/\/+$/, "") || "/";
+  return passExamRoutes.has(path) ||
+    /^\/api\/payments\/status\/[a-zA-Z0-9_-]+$/.test(path) ||
+    pathname.startsWith("/assets/") || pathname.startsWith("/_next/");
+}
+
 // Image security config. SVG sources with .svg extension auto-skip the
 // optimization endpoint on the client side (served directly, no proxy).
 // To route SVGs through the optimizer (with security headers), set
@@ -32,6 +62,14 @@ interface ExecutionContext {
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    let product: SiteProduct;
+    try { product = getSiteProduct(env as unknown as SiteEnvironment); }
+    catch {
+      return Response.json({ error: "Invalid site configuration." }, { status: 503, headers: { "cache-control": "no-store" } });
+    }
+    if (product === "passexam" && !isPassExamRoute(url.pathname)) {
+      return Response.json({ error: "Not found." }, { status: 404, headers: { "cache-control": "no-store" } });
+    }
     const startedAt = Date.now();
     const stable = await stabilizeRequestBody(request);
     if (!stable.ok) {
@@ -39,7 +77,7 @@ const worker = {
         error: stable.code === "REQUEST_BODY_TOO_LARGE" ? "Request body is too large." : "Invalid request body.",
         code: stable.code,
       }, { status: stable.status, headers: { "cache-control": "no-store" } });
-      recordRequest(url.pathname, response.status, Date.now() - startedAt, env, ctx);
+      if (product === "passwisely") recordRequest(url.pathname, response.status, Date.now() - startedAt, env, ctx);
       return response;
     }
 
@@ -55,7 +93,7 @@ const worker = {
     }
 
     const response = await handler.fetch(stable.request, env, ctx);
-    recordRequest(url.pathname, response.status, Date.now() - startedAt, env, ctx);
+    if (product === "passwisely") recordRequest(url.pathname, response.status, Date.now() - startedAt, env, ctx);
     return response;
   },
 };

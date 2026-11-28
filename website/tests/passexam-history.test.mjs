@@ -6,6 +6,8 @@ import { createProductionTsLoader } from "../../desktop-api/tests/helpers/produc
 
 const endpoint = "https://passexam.test/api/account/passexam";
 const route = fileURLToPath(new URL("../app/api/account/passexam/route.ts", import.meta.url));
+const desktopRoute = fileURLToPath(new URL("../app/api/desktop/passexam/route.ts", import.meta.url));
+const productRoute = fileURLToPath(new URL("../app/api/passexam/product/route.ts", import.meta.url));
 const createdAt = "2026-11-28T08:47:12.123456+00:00";
 const rows = Array.from({ length: 31 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(100 - index).padStart(12, "0")}`,
@@ -21,6 +23,7 @@ function request(query = "", signedIn = true) {
 function setup(list) {
   const calls = [];
   const { GET } = createProductionTsLoader({ mocks: {
+    "@/lib/site-product": { getSiteProduct: () => "passexam" },
     "@/lib/auth": {
       getApiUserId: async (incoming) => incoming.headers.get("cookie") === "session=fixture-alice" ? "alice" : null,
     },
@@ -88,4 +91,29 @@ test("PassExam history distinguishes an end of history from storage failure", as
   const response = await unavailable.GET(request());
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "PassExam history is temporarily unavailable." });
+});
+
+test("PassWisely rejects PassExam reads and uploads before account or storage access", async () => {
+  const load = createProductionTsLoader({ mocks: {
+    "@/lib/site-product": { getSiteProduct: () => "passwisely" },
+    "@/lib/auth": { getApiUserId: () => assert.fail("PassWisely should not authenticate PassExam requests") },
+    "@/lib/passexam": {},
+    "@/lib/passexam-store": {},
+    "../../ai/chat/completions/route": {},
+  } });
+  assert.equal((await load(route).GET(request())).status, 404);
+  const desktop = load(desktopRoute);
+  assert.equal((await desktop.GET(request())).status, 404);
+  assert.equal((await desktop.POST(new Request(endpoint, { method: "POST" }))).status, 404);
+  assert.equal(load(productRoute).GET().status, 404);
+});
+
+test("only a PassExam deployment advertises its product to unsigned-in applications", async () => {
+  const load = createProductionTsLoader({ mocks: {
+    "@/lib/site-product": { getSiteProduct: () => "passexam" },
+  } });
+  const response = load(productRoute).GET();
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { product: "passexam" });
 });

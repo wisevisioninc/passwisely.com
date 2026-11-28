@@ -14,7 +14,7 @@ let authMode = "login";
 function showAuth(mode) {
   authMode = mode;
   const registering = mode === "register";
-  authHeading.textContent = registering ? "注册 PassWisely 账号" : "登录 PassWisely";
+  authHeading.textContent = registering ? "注册 PassExam 账号" : "登录 PassExam";
   authButton.textContent = registering ? "注册并登录" : "登录";
   switchAuthButton.textContent = registering ? "已有账号？登录" : "注册账号";
   passwordField.value = "";

@@ -54,7 +54,11 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
     useEffect(callback, deps) { const [owner, index] = slot(); const previous = owner.slots[index]; if (!previous || !same(previous.deps, deps)) effects.push(() => { previous?.cleanup?.(); owner.slots[index] = { deps, cleanup: callback() }; }); },
     useId() { return hooks.useRef(`fixture-${frames.size}-${frame.index}`).current; },
   };
-  const load = createProductionTsLoader({ mocks: { react: hooks, "./download-artifacts.json": artifactManifest } });
+  const load = createProductionTsLoader({ mocks: {
+    react: hooks,
+    "./download-artifacts.json": artifactManifest,
+    "@/lib/site-product": { getSiteProduct: () => siteProps.product ?? "passwisely" },
+  } });
   const { PassWiselySite } = load(fileURLToPath(new URL("app/PassWiselySite.tsx", website)));
   const { Dashboard } = load(fileURLToPath(new URL("app/dashboard/Dashboard.tsx", website)));
   const { PassExamResults } = load(fileURLToPath(new URL("app/dashboard/PassExamResults.tsx", website)));
@@ -147,6 +151,54 @@ test("signed-in homepage account and trial actions both navigate without a check
   assert.deepEqual(b.assigned, ["/dashboard", "/dashboard"]); assert.equal(calls.length, 1); assert.equal(calls[0][0], "/api/account");
 });
 
+for (const mode of ["login", "register"]) test(`PassExam brands ${mode} and sends it to its own site's API`, async t => {
+  const b = browser(t), calls = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push([url, init]);
+    return url === "/api/account" ? Response.json({}, { status: 401 }) : Response.json({ user: user() });
+  });
+  const app = application(t, { product: "passexam" });
+  let tree = await mounted(app);
+  const landing = element(tree, "PassExamLanding");
+  assert.ok(landing);
+  assert.equal(walk(tree, node => node.type?.name === "LandingPage").length, 0);
+  const landingMarkup = landing.type(landing.props);
+  assert.match(text(landingMarkup), /Review every practice question/);
+  assert.equal(walk(landingMarkup, node => node.type === "a" && /download/i.test(node.props.href)).length, 0);
+  landing.props[mode === "login" ? "onAccount" : "onRegister"]();
+  tree = app.render();
+  const dialog = walk(tree, node => node.props?.role === "dialog")[0];
+  assert.equal(dialog.props["aria-label"], mode === "login" ? "Sign in to PassExam" : "Create a PassExam account");
+  await submit(tree);
+  assert.deepEqual(b.assigned, ["/dashboard"]);
+  assert.deepEqual(calls.map(([url]) => url), ["/api/account", `/api/auth/${mode}`]);
+  assert.equal(calls[1][1].credentials, "include");
+});
+
+test("PassWisely and PassExam render only their product's dashboard features", async t => {
+  browser(t, { pathname: "/dashboard", hash: "#passexam" });
+  const reads = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    reads.push(url);
+    return Response.json(report());
+  });
+  let app = application(t, { initialDashboard: true });
+  let tree = await mounted(app);
+  assert.equal(app.page().default().props.product, "passwisely");
+  assert.equal(walk(tree, node => node.type?.name === "PassExamResults").length, 0);
+  assert.equal(walk(tree, node => node.props?.href === "#passexam").length, 0);
+  assert.ok(walk(tree, node => node.props?.href?.startsWith("/api/download/")).length > 0);
+  assert.deepEqual(reads, ["/api/account/usage?days=30"]);
+
+  app = application(t, { initialDashboard: true, product: "passexam" });
+  tree = await mounted(app);
+  assert.equal(app.page().default().props.product, "passexam");
+  assert.ok(element(tree, "PassExamResults"));
+  assert.ok(walk(tree, node => node.props?.href === "#passexam").length > 0);
+  assert.equal(walk(tree, node => node.props?.href === "#downloads" ||
+    node.props?.href?.startsWith("/api/download/") || node.props?.src === "/passwisely-logo.png").length, 0);
+});
+
 test("Dashboard page is a public noindex shell; it fetches one combined authenticated API", async t => {
   browser(t, { pathname: "/dashboard" }); const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => { calls.push([url, init]); return Response.json(report()); });
@@ -178,7 +230,7 @@ test("PassExam section reads same-account results only after Dashboard authentic
     resultSignal = init.signal;
     return capture.promise;
   });
-  const app = application(t, { initialDashboard: true });
+  const app = application(t, { initialDashboard: true, product: "passexam" });
   await app.ready();
   let tree = app.render();
   assert.equal(app.passExam(tree).props.id, "passexam");
@@ -218,7 +270,7 @@ test("PassExam refresh distinguishes a temporary error from an empty account", a
     assert.equal(url, "/api/account/passexam");
     return ++reads === 1 ? Response.json({}, { status: 503 }) : passExamPage([]);
   });
-  const app = application(t, { initialDashboard: true });
+  const app = application(t, { initialDashboard: true, product: "passexam" });
   let tree = await mounted(app);
   app.passExam(tree);
   app.flushEffects();
@@ -259,7 +311,7 @@ test("PassExam keeps results open, refreshes every 30 seconds, and pauses outsid
       default: return passExamPage([newest, first]);
     }
   });
-  const app = application(t, { initialDashboard: true });
+  const app = application(t, { initialDashboard: true, product: "passexam" });
   let tree = await mounted(app);
   const section = () => app.passExam(app.render());
   const choose = (href) => {
@@ -355,7 +407,7 @@ test("PassExam keeps older pages during polling and fills a gap after a burst of
       default: assert.fail(`Unexpected PassExam request ${url}`);
     }
   });
-  const app = application(t, { initialDashboard: true });
+  const app = application(t, { initialDashboard: true, product: "passexam" });
   app.passExam(await mounted(app)); app.flushEffects();
   await settle();
   const section = () => app.passExam(app.render());
@@ -398,7 +450,7 @@ test("PassExam clears results and cancels polling when the account session expir
     return passExamPage([{ id: "private", createdAt: "2026-11-28T11:00:00Z",
       questionMarkdown: "Private practice question", answerMarkdown: "Private answer" }]);
   });
-  const app = application(t, { initialDashboard: true });
+  const app = application(t, { initialDashboard: true, product: "passexam" });
   const tree = await mounted(app);
   app.passExam(tree); app.flushEffects();
   await settle();

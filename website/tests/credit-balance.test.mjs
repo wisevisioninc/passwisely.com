@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
-import ts from "typescript";
+import { createProductionTsLoader } from "../../desktop-api/tests/helpers/production-typescript.mjs";
 
 function application() {
-  const source = readFileSync(new URL("../lib/supabase.ts", import.meta.url), "utf8");
-  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const module = { exports: {} };
-  new Function("require", "module", "exports", js)(id => {
-    assert.equal(id, "cloudflare:workers");
-    return { env: { SUPABASE_URL: "https://database.example.test", SUPABASE_ANON_KEY: "fixture", SUPABASE_SERVICE_ROLE_KEY: "fixture-admin" } };
-  }, module, module.exports);
-  return module.exports;
+  return createProductionTsLoader({ mocks: { "cloudflare:workers": {
+    env: { SUPABASE_URL: "https://database.example.test", SUPABASE_ANON_KEY: "fixture", SUPABASE_SERVICE_ROLE_KEY: "fixture-admin" },
+  } } })(fileURLToPath(new URL("../lib/supabase.ts", import.meta.url)));
 }
 const profile = { id: "account-a", email: "example@example.test", locale: "zh", created_at: "2026-01-01", updated_at: "2026-01-01" };
 

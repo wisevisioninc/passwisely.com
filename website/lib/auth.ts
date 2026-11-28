@@ -9,11 +9,16 @@ import {
   type ProfileRow,
   type SupabaseSession,
 } from "@/lib/supabase";
+import { getSiteProduct } from "./site-product";
 
-const ACCESS_COOKIE = "pw_access";
-const REFRESH_COOKIE = "pw_refresh";
 const DESKTOP_SESSION_SECONDS = 60 * 60 * 24 * 30;
 const encoder = new TextEncoder();
+
+function sessionCookies() {
+  return getSiteProduct() === "passexam"
+    ? { access: "pe_access", refresh: "pe_refresh" }
+    : { access: "pw_access", refresh: "pw_refresh" };
+}
 
 export interface AccountUser {
   id: string;
@@ -77,15 +82,16 @@ export function validatePassword(password: unknown): string | null {
 
 async function setWebSession(session: SupabaseSession): Promise<void> {
   const cookieStore = await cookies();
+  const names = sessionCookies();
   const secure = process.env.NODE_ENV !== "development";
-  cookieStore.set(ACCESS_COOKIE, session.access_token, {
+  cookieStore.set(names.access, session.access_token, {
     httpOnly: true,
     secure,
     sameSite: "lax",
     path: "/",
     maxAge: Math.max(60, session.expires_in || 3600),
   });
-  cookieStore.set(REFRESH_COOKIE, session.refresh_token, {
+  cookieStore.set(names.refresh, session.refresh_token, {
     httpOnly: true,
     secure,
     sameSite: "lax",
@@ -100,9 +106,10 @@ export async function createSession(session: SupabaseSession): Promise<void> {
 
 export async function clearSession(): Promise<void> {
   const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value;
+  const names = sessionCookies();
+  const accessToken = cookieStore.get(names.access)?.value;
   if (accessToken) await signOut(accessToken).catch(() => undefined);
-  for (const name of [ACCESS_COOKIE, REFRESH_COOKIE]) {
+  for (const name of [names.access, names.refresh]) {
     cookieStore.set(name, "", {
       httpOnly: true,
       secure: process.env.NODE_ENV !== "development",
@@ -125,13 +132,14 @@ async function userFromAccessToken(accessToken: string): Promise<AccountUser | n
 
 export async function getCurrentUser(): Promise<AccountUser | null> {
   const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_COOKIE)?.value || "";
+  const names = sessionCookies();
+  const accessToken = cookieStore.get(names.access)?.value || "";
   if (accessToken) {
     const user = await userFromAccessToken(accessToken);
     if (user) return user;
   }
 
-  const refreshToken = cookieStore.get(REFRESH_COOKIE)?.value || "";
+  const refreshToken = cookieStore.get(names.refresh)?.value || "";
   if (!refreshToken) return null;
   try {
     const session = await refreshSession(refreshToken);

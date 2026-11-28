@@ -1,6 +1,7 @@
 import { getApiUserId } from "@/lib/auth";
 import { PassExamError, processPassExamScreenshot } from "@/lib/passexam";
 import { passExamStore } from "@/lib/passexam-store";
+import { getSiteProduct } from "@/lib/site-product";
 import { POST as postChat } from "../../ai/chat/completions/route";
 
 function json(payload: unknown, status = 200): Response {
@@ -9,6 +10,7 @@ function json(payload: unknown, status = 200): Response {
 
 export async function GET(request: Request): Promise<Response> {
   try {
+    if (getSiteProduct() !== "passexam") return json({ error: "Not found." }, 404);
     const userId = await getApiUserId(request);
     if (!userId) return json({ error: "Authentication required." }, 401);
     return json({ results: await passExamStore.listResults(userId) });
@@ -19,6 +21,7 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   try {
+    if (getSiteProduct() !== "passexam") return json({ error: "Not found." }, 404);
     const userId = await getApiUserId(request);
     if (!userId) return json({ error: "Authentication required." }, 401);
     return json(await processPassExamScreenshot(request, userId, passExamStore, postChat));

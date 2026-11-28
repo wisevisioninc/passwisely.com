@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { getSiteProduct, readProductSetting, requireIndependentOrigin } from "./site-product";
 
 const DEFAULT_PUBLIC_SITE_ORIGIN = "https://passwisely.cn";
 
@@ -7,8 +7,9 @@ const DEFAULT_PUBLIC_SITE_ORIGIN = "https://passwisely.cn";
  * Wrangler listener receives HTTP even when Nginx terminates public HTTPS.
  */
 export function getPublicSiteOrigin(): string {
-  const configured: unknown = (env as Record<string, unknown>).PUBLIC_SITE_URL;
-  if (configured === undefined) return DEFAULT_PUBLIC_SITE_ORIGIN;
+  const product = getSiteProduct();
+  const configured: unknown = readProductSetting("PUBLIC_SITE_URL");
+  if (configured === undefined && product === "passwisely") return DEFAULT_PUBLIC_SITE_ORIGIN;
   if (typeof configured !== "string") throw new Error("Invalid PUBLIC_SITE_URL configuration.");
   const value = configured.trim();
   // Check origin-only syntax before URL parsing can normalize path traversal,
@@ -26,5 +27,9 @@ export function getPublicSiteOrigin(): string {
       url.pathname !== "/" || url.search || url.hash) {
     throw new Error("Invalid PUBLIC_SITE_URL configuration.");
   }
+  if (product === "passexam" && /^(?:www\.)?passwisely\.(?:cn|com)\.?$/i.test(url.hostname)) {
+    throw new Error("PassExam requires its own public origin.");
+  }
+  requireIndependentOrigin("PUBLIC_SITE_URL", url.origin);
   return url.origin;
 }

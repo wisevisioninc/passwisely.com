@@ -1,7 +1,5 @@
-import { env } from "cloudflare:workers";
 import type { CreditBalanceDetails } from "../../shared/billing";
-
-type SupabaseEnvironment = Record<string, string | undefined>;
+import { getSiteProduct, readProductSetting, requireIndependentOrigin } from "./site-product";
 
 export interface SupabaseAuthUser {
   id: string;
@@ -38,24 +36,29 @@ export class SupabaseRequestError extends Error {
   }
 }
 
-function runtimeEnv(): SupabaseEnvironment {
-  return env as unknown as SupabaseEnvironment;
-}
-
 function required(name: string): string {
-  const value = runtimeEnv()[name]?.trim();
+  const value = readProductSetting(name)?.trim();
   if (!value) throw new Error(`Supabase configuration is missing: ${name}`);
   return value;
 }
 
 export function getSupabaseConfig() {
+  let url = required("SUPABASE_URL").replace(/\/+$/, "");
+  if (getSiteProduct() === "passexam") {
+    // Account credentials must go only to the explicitly configured Auth project.
+    if (!/^https:\/\/[^/\s@?#\\]+$/i.test(url)) {
+      throw new Error("Invalid PassExam Supabase URL.");
+    }
+    url = new URL(url).origin;
+    requireIndependentOrigin("SUPABASE_URL", url);
+  }
   return {
-    url: required("SUPABASE_URL").replace(/\/+$/, ""),
+    url,
     publishableKey:
-      runtimeEnv().SUPABASE_PUBLISHABLE_KEY?.trim() ||
+      readProductSetting("SUPABASE_PUBLISHABLE_KEY")?.trim() ||
       required("SUPABASE_ANON_KEY"),
     secretKey:
-      runtimeEnv().SUPABASE_SECRET_KEY?.trim() ||
+      readProductSetting("SUPABASE_SECRET_KEY")?.trim() ||
       required("SUPABASE_SERVICE_ROLE_KEY"),
   };
 }
@@ -82,7 +85,11 @@ async function request<T>(
   headers.set("accept", "application/json");
   if (init.body) headers.set("content-type", "application/json");
 
-  const response = await fetch(`${config.url}${path}`, { ...init, headers });
+  const response = await fetch(`${config.url}${path}`, {
+    ...init,
+    headers,
+    ...(getSiteProduct() === "passexam" ? { redirect: "error" as const } : {}),
+  });
   const text = await response.text();
   const payload = text ? (JSON.parse(text) as unknown) : null;
   if (!response.ok) {

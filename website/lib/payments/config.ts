@@ -1,27 +1,21 @@
-import { env } from "cloudflare:workers";
-
-type PaymentEnvironment = Record<string, string | undefined>;
-
-function paymentEnv(): PaymentEnvironment {
-  return env as unknown as PaymentEnvironment;
-}
+import { readProductSetting } from "../site-product";
 
 export function requiredEnv(name: string): string {
-  const value = paymentEnv()[name]?.trim();
+  const value = readProductSetting(name)?.trim();
   if (!value) throw new Error(`Payment configuration is missing: ${name}`);
   return value.replaceAll("\\n", "\n");
 }
 
 function requiredOneOf(...names: string[]): string {
   for (const name of names) {
-    const value = paymentEnv()[name]?.trim();
+    const value = readProductSetting(name)?.trim();
     if (value) return value.replaceAll("\\n", "\n");
   }
   throw new Error(`Payment configuration is missing: ${names.join(" or ")}`);
 }
 
 export function optionalEnv(name: string, fallback: string): string {
-  return paymentEnv()[name]?.trim() || fallback;
+  return readProductSetting(name)?.trim() || fallback;
 }
 
 export const MERCHANT_LEGAL_NAME = "福建智感灵眸科技有限公司";

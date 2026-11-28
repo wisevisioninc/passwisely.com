@@ -49,6 +49,7 @@ test("metadata shares the canonical public-origin owner, including explicit comp
   ]) {
     const { metadata } = createProductionTsLoader({ mocks: {
       "@/lib/public-site": originOwner(environment),
+      "@/lib/site-product": { getSiteProduct: () => "passwisely" },
     } })(filename("app/layout.tsx"));
     assert.equal(metadata.metadataBase.href, expected);
   }
@@ -99,6 +100,7 @@ function application(environment) {
   const owner = originOwner(environment);
   const purchases = [], payments = [], emails = [];
   const checkout = createProductionTsLoader({ mocks: {
+    "cloudflare:workers": { env: environment },
     "@/lib/public-site": owner,
     "@/lib/payments/config": createProductionTsLoader({ mocks: { "cloudflare:workers": { env: {
       ALIPAY_APP_ID: "synthetic-app", ALIPAY_SELLER_ID: "2088000000000000",

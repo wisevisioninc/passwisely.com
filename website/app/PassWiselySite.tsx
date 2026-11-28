@@ -2,6 +2,7 @@
 
 import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AccountUser } from "../lib/auth";
+import type { SiteProduct } from "../lib/site-product";
 import { DeferredViewBoundary } from "./DeferredViewBoundary";
 // Vinext only advertises statically reachable client CSS during SSR. Keep the
 // Dashboard styles eager so its server-rendered shell never flashes unstyled.
@@ -59,6 +60,7 @@ const copy = {
     logout: "退出登录",
     emptyHistory: "暂无积分变动记录",
     paymentSuccess: "支付成功，积分到账可能需要几秒。",
+    paymentLead: "人民币支付，由福建智感灵眸科技有限公司收款。",
   },
   en: {
     signIn: "Sign in",
@@ -92,10 +94,28 @@ const copy = {
     emptyHistory: "No credit activity yet",
     paymentSuccess:
       "Payment received. New credits may take a few seconds to appear.",
+    paymentLead: "Payment is collected in CNY by Fujian Zhigan Lingmou Technology Co., Ltd.",
   },
 } as const;
 
-function Logo() {
+const passExamCopy = {
+  zh: {
+    authLogin: "登录 PassExam",
+    authRegister: "注册 PassExam 账户",
+    paymentLead: "以人民币购买 PassExam 积分。",
+  },
+  en: {
+    authLogin: "Sign in to PassExam",
+    authRegister: "Create a PassExam account",
+    switchRegister: "New to PassExam? Create an account",
+    paymentLead: "Pay in CNY for PassExam credits.",
+  },
+} as const;
+
+function Logo({ product }: { product: SiteProduct }) {
+  if (product === "passexam") {
+    return <a className="brand" href="#top" aria-label="PassExam home">PassExam</a>;
+  }
   return (
     <a className="brand" href="#top" aria-label="PassWisely home">
       <img
@@ -110,7 +130,44 @@ function Logo() {
   );
 }
 
-export function PassWiselySite({ initialDashboard = false }: { initialDashboard?: boolean } = {}) {
+function PassExamLanding({
+  locale, signedIn, onLocale, onAccount, onRegister,
+}: {
+  locale: Locale;
+  signedIn: boolean;
+  onLocale: (locale: Locale) => void;
+  onAccount: () => void;
+  onRegister: () => void;
+}) {
+  const zh = locale === "zh";
+  return <main className="pw-landing px-landing">
+    <header className="px-header">
+      <Logo product="passexam" />
+      <div className="px-locale" aria-label={zh ? "语言" : "Language"}>
+        <button type="button" aria-pressed={zh} onClick={() => onLocale("zh")}>中</button>
+        <button type="button" aria-pressed={!zh} onClick={() => onLocale("en")}>EN</button>
+      </div>
+    </header>
+    <section className="px-hero">
+      <h1>{zh ? "回顾每一道练习题" : "Review every practice question"}</h1>
+      <p>{zh
+        ? "用 PassExam 账号查看已授权采集的题目和参考答案。"
+        : "Sign in to your PassExam account to review questions and answers from your authorized practice sessions."}</p>
+      <div className="px-actions">
+        {signedIn ? <button type="button" className="button button-primary" onClick={onAccount}>{zh ? "进入控制台" : "Open dashboard"}</button> : <>
+          <button type="button" className="button button-primary" onClick={onAccount}>{zh ? "登录" : "Sign in"}</button>
+          <button type="button" className="button button-secondary" onClick={onRegister}>{zh ? "注册 PassExam 账户" : "Create a PassExam account"}</button>
+        </>}
+      </div>
+    </section>
+  </main>;
+}
+
+export function PassWiselySite({
+  initialDashboard = false, product = "passwisely",
+}: { initialDashboard?: boolean; product?: SiteProduct } = {}) {
+  const passExam = product === "passexam";
+  const localeKey = passExam ? "passexam_locale" : "pw_locale";
   const [locale, setLocale] = useState<Locale>("zh");
   const [authOpen, setAuthOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -138,7 +195,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
         : wechatPayment
           ? "wechat"
           : "";
-  const t = copy[locale];
+  const t = passExam ? { ...copy[locale], ...passExamCopy[locale] } : copy[locale];
 
   useEffect(() => {
     if (!activeModal) return;
@@ -197,7 +254,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
             : t.resetTitle;
 
   useEffect(() => {
-    const preferred = localStorage.getItem("pw_locale");
+    const preferred = localStorage.getItem(localeKey);
     const nextLocale =
       preferred === "en" || preferred === "zh"
         ? preferred
@@ -235,7 +292,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
     } else if (params.get("login") === "1") {
       queueMicrotask(() => { setAuthMode("login"); setAuthOpen(true); });
     }
-  }, [initialDashboard]);
+  }, [initialDashboard, localeKey]);
 
   useEffect(() => {
     if (!wechatPayment) return;
@@ -298,7 +355,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
 
   function chooseLocale(next: Locale) {
     setLocale(next);
-    localStorage.setItem("pw_locale", next);
+    localStorage.setItem(localeKey, next);
     document.documentElement.lang = next === "zh" ? "zh-CN" : "en";
   }
 
@@ -418,6 +475,14 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
     setPaymentPack(packId);
   }
 
+  function openAccount(mode: "login" | "register") {
+    if (user) window.location.assign("/dashboard");
+    else {
+      setAuthMode(mode);
+      setAuthOpen(true);
+    }
+  }
+
   async function pay(provider: PaymentProvider) {
     if (!paymentPack || busy) return;
     setBusy(true);
@@ -472,6 +537,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
   return (
     <div id="top" className="passwisely-site">
       {initialDashboard ? <DeferredViewBoundary kind="dashboard" locale={locale}><Suspense fallback={<main className="pw-container" aria-busy="true"><p role="status">{locale === "zh" ? "正在加载控制台…" : "Loading dashboard…"}</p></main>}><Dashboard
+        product={product}
         locale={locale}
         onLocale={chooseLocale}
         onAccount={() => setAccountOpen(true)}
@@ -480,21 +546,18 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
         onUser={receiveDashboardUser}
         onUnauthorized={dashboardUnauthorized}
         refreshRevision={dashboardRefreshRevision}
-      /></Suspense></DeferredViewBoundary> : <LandingPage
+      /></Suspense></DeferredViewBoundary> : passExam ? <PassExamLanding
+        locale={locale}
+        signedIn={Boolean(user)}
+        onLocale={chooseLocale}
+        onAccount={() => openAccount("login")}
+        onRegister={() => openAccount("register")}
+      /> : <LandingPage
         locale={locale}
         onLocale={chooseLocale}
         accountLabel={user ? `${user.credits} · Dashboard` : t.signIn}
-        onAccount={() => {
-          if (user) window.location.assign("/dashboard");
-          else {
-            setAuthMode("login");
-            setAuthOpen(true);
-          }
-        }}
-        onRegisterTrial={() => {
-          if (user) window.location.assign("/dashboard");
-          else { setAuthMode("register"); setAuthOpen(true); }
-        }}
+        onAccount={() => openAccount("login")}
+        onRegisterTrial={() => openAccount("register")}
         onBuy={(id) => void buy(id)}
         busy={busy}
       />}
@@ -526,7 +589,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
             >
               ×
             </button>
-            <Logo />
+            <Logo product={product} />
             <h2>{authTitle}</h2>
             {(authMode === "login" || authMode === "register") && (
               <>
@@ -679,15 +742,11 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
             >
               ×
             </button>
-            <Logo />
+            <Logo product={product} />
             <h2>
               {locale === "zh" ? "选择支付方式" : "Choose payment method"}
             </h2>
-            <p>
-              {locale === "zh"
-                ? "人民币支付，由福建智感灵眸科技有限公司收款。"
-                : "Payment is collected in CNY by Fujian Zhigan Lingmou Technology Co., Ltd."}
-            </p>
+            <p>{t.paymentLead}</p>
             <div className="payment-plan-summary">
               <strong>{locale === "zh" ? CREDIT_PACKS[paymentPack].name : CREDIT_PACKS[paymentPack].nameEn} · ¥{CREDIT_PACKS[paymentPack].amountFen / 100}{locale === "zh" ? "/月" : "/month"}</strong>
               <p>{locale === "zh"

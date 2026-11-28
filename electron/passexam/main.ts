@@ -5,6 +5,7 @@ import { AccountService } from "../account";
 import { captureDisplayThumbnail, physicalDisplaySize } from "../DisplayCapture";
 import { getServiceEndpoints } from "../serviceEndpoints";
 import { PassExamCaptureSession, type PassExamImage } from "./captureSession";
+import { WindowVisibilityController } from "../WindowVisibility";
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const SCREEN_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
@@ -94,6 +95,7 @@ function initialize(): void {
   let quitting = false;
   let panel: BrowserWindow | undefined;
   let panelLifetime: AbortController | undefined;
+  let panelVisibility: WindowVisibilityController | undefined;
   let signingIn = false;
   const supported = process.platform === "darwin" || process.platform === "win32";
 
@@ -146,6 +148,20 @@ function initialize(): void {
     }
   }
 
+  function startAutomaticCapture(): void {
+    if (!canStart()) return;
+    if (process.platform === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+      stop("需要屏幕录制权限，自动采集未启动");
+      return;
+    }
+    const primary = screen.getPrimaryDisplay();
+    if (!screen.getAllDisplays().some(display => display.id === primary.id)) {
+      stop("未找到主显示器，自动采集未启动");
+      return;
+    }
+    if (!capture.start(primary.id)) stop("上次采集仍在停止，请稍后重试");
+  }
+
   async function confirmStart(displayId: number, displayName: string): Promise<void> {
     if (!canStart()) return;
     consentOpen = true;
@@ -183,6 +199,11 @@ function initialize(): void {
     panel?.close();
   }
 
+  function hidePanel(): void {
+    if (!panel || panel.isDestroyed()) return;
+    panelVisibility?.setRequestedVisible(false);
+  }
+
   function signOut(): void {
     stop();
     closePanel();
@@ -194,7 +215,11 @@ function initialize(): void {
   function openPanel(): void {
     if (quitting || locked || sleeping || powerMonitor.getSystemIdleState(1) === "locked") return;
     if (panel) {
-      if (!panelLifetime?.signal.aborted) { panel.show(); panel.focus(); }
+      if (!panelLifetime?.signal.aborted) {
+        panelVisibility?.setRequestedVisible(true);
+        panel.focus();
+        if (account.getToken()) panel.webContents.send("passexam:show-results");
+      }
       return;
     }
     const window = new BrowserWindow({
@@ -207,15 +232,23 @@ function initialize(): void {
       webPreferences: { preload: path.join(__dirname, "preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const lifetime = new AbortController();
+    const visibility = new WindowVisibilityController(window, {
+      show: () => window.show(),
+      hide: () => window.hide(),
+      changed: () => {},
+    });
     panel = window;
     panelLifetime = lifetime;
+    panelVisibility = visibility;
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", event => event.preventDefault());
-    window.once("ready-to-show", () => { if (!lifetime.signal.aborted) window.show(); });
+    window.once("ready-to-show", () => { if (!lifetime.signal.aborted) visibility.setRequestedVisible(true); });
     window.once("closed", () => {
       lifetime.abort();
+      visibility.dispose();
       panel = undefined;
       panelLifetime = undefined;
+      panelVisibility = undefined;
     });
     void window.loadFile(path.join(__dirname, "window.html")).catch(() => {
       if (!window.isDestroyed()) window.close();
@@ -244,8 +277,11 @@ function initialize(): void {
       return { success: false, message: "请输入有效的邮箱和密码。" };
     }
     const registering = mode === "register";
-    if (registering && (password.length < 10 || password.length > 128 || !/[A-Za-z]/.test(password) || !/\d/.test(password))) {
-      return { success: false, message: "密码须为 10 至 128 个字符，且包含字母和数字。" };
+    if (!registering && (password.length < 8 || password.length > 32)) {
+      return { success: false, message: "登录密码须为 8 至 32 个字符。" };
+    }
+    if (registering && (password.length < 8 || password.length > 32 || !/[A-Za-z]/.test(password) || !/\d/.test(password))) {
+      return { success: false, message: "注册密码须为 8 至 32 个字符，且包含字母和数字。" };
     }
     signingIn = true;
     try {
@@ -253,9 +289,10 @@ function initialize(): void {
         ? await account.register(email.trim(), password, "zh", signal)
         : await account.login(email.trim(), password, signal);
       if (result.success) {
-        status = "已登录，等待开始采集";
+        status = "已登录，正在启动自动采集";
         setImmediate(() => {
-          if (panelLifetime?.signal === signal && !signal.aborted) closePanel();
+          if (panelLifetime?.signal === signal && !signal.aborted) hidePanel();
+          startAutomaticCapture();
         });
         return { success: true };
       }
@@ -293,6 +330,7 @@ function initialize(): void {
   if (!supported) status = "此平台不支持采集";
   refreshTray();
   if (!account.getToken()) openPanel();
+  else startAutomaticCapture();
 }
 
 if (!app.requestSingleInstanceLock()) {

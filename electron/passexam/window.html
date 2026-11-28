@@ -15,8 +15,8 @@
         <h2 id="auth-heading">登录 PassWisely</h2>
         <form id="auth-form">
           <label>邮箱<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-          <label>密码<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
-          <p id="password-requirements" hidden>10 至 128 个字符，包含字母和数字。</p>
+          <label>密码<input name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="32" aria-describedby="password-requirements"></label>
+          <p id="password-requirements">登录密码须为 8 至 32 个字符。</p>
           <div class="auth-actions">
             <button type="submit">登录</button>
             <button type="button" id="switch-auth" aria-controls="auth-form">注册账号</button>

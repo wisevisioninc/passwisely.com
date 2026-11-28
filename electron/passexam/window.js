@@ -19,11 +19,11 @@ function showAuth(mode) {
   switchAuthButton.textContent = registering ? "已有账号？登录" : "注册账号";
   passwordField.value = "";
   passwordField.autocomplete = registering ? "new-password" : "current-password";
-  passwordField.maxLength = registering ? 128 : 1024;
-  passwordField.minLength = registering ? 10 : 1;
-  passwordRequirements.hidden = !registering;
-  if (registering) passwordField.setAttribute("aria-describedby", passwordRequirements.id);
-  else passwordField.removeAttribute("aria-describedby");
+  passwordField.maxLength = 32;
+  passwordField.minLength = 8;
+  passwordRequirements.textContent = registering ? "注册密码须为 8 至 32 个字符，且包含字母和数字。" : "登录密码须为 8 至 32 个字符。";
+  passwordRequirements.hidden = false;
+  passwordField.setAttribute("aria-describedby", passwordRequirements.id);
   authPanel.hidden = false;
   results.hidden = true;
 }
@@ -94,6 +94,7 @@ switchAuthButton.addEventListener("click", () => {
   status.textContent = "";
 });
 refreshButton.addEventListener("click", refreshResults);
+window.passExam.onShowResults(() => { void refreshResults(); });
 window.passExam.isSignedIn().then(signedIn => {
   if (signedIn) void refreshResults();
   else showAuth("login");

@@ -415,8 +415,8 @@ const QueueCommands: React.FC<QueueCommandsProps> = ({
                           }}
                         >
                           <input name="currentPassword" type="password" autoComplete="current-password" required placeholder="Current password" className="h-8 rounded-md border border-white/10 bg-black/25 px-2 text-[10px] outline-none focus:border-violet-400" />
-                          <input name="newPassword" type="password" autoComplete="new-password" minLength={10} required placeholder="New password" className="h-8 rounded-md border border-white/10 bg-black/25 px-2 text-[10px] outline-none focus:border-violet-400" />
-                          <input name="confirmPassword" type="password" autoComplete="new-password" minLength={10} required placeholder="Confirm new password" className="h-8 rounded-md border border-white/10 bg-black/25 px-2 text-[10px] outline-none focus:border-violet-400" />
+                          <input name="newPassword" type="password" autoComplete="new-password" minLength={8} maxLength={32} required placeholder="New password" className="h-8 rounded-md border border-white/10 bg-black/25 px-2 text-[10px] outline-none focus:border-violet-400" />
+                          <input name="confirmPassword" type="password" autoComplete="new-password" minLength={8} maxLength={32} required placeholder="Confirm new password" className="h-8 rounded-md border border-white/10 bg-black/25 px-2 text-[10px] outline-none focus:border-violet-400" />
                           <div className="flex gap-2">
                             <button type="button" className="h-8 flex-1 rounded-md border border-white/10 text-[10px] text-white/55" onClick={() => setShowPasswordForm(false)}>Cancel</button>
                             <button type="submit" disabled={passwordBusy} className="h-8 flex-1 rounded-md bg-violet-500 text-[10px] font-medium disabled:opacity-50">{passwordBusy ? "Saving…" : "Save"}</button>

@@ -185,7 +185,7 @@ function trayFixture(t, { signedIn = false, fetch } = {}) {
   });
   const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => "active" });
   const display = { id: 11, label: "练习显示器", size: { width: 1920, height: 1080 }, scaleFactor: 1 };
-  const screen = Object.assign(new EventEmitter(), { getAllDisplays: () => [display] });
+  const screen = Object.assign(new EventEmitter(), { getAllDisplays: () => [display], getPrimaryDisplay: () => display });
   const prompts = [], captures = [], statuses = [], requests = [], panels = [], handlers = new Map();
   const encrypt = input => Buffer.from(`encrypted:${input}`);
   let savedAccount = signedIn ? JSON.stringify({ encryptedToken: encrypt("fixture-session").toString("base64") }) : "{}";
@@ -199,7 +199,12 @@ function trayFixture(t, { signedIn = false, fetch } = {}) {
     popUpContextMenu() {}
   }
   class BrowserWindow extends EventEmitter {
-    webContents = Object.assign(new EventEmitter(), { mainFrame: {}, setWindowOpenHandler() {} });
+    messages = [];
+    webContents = Object.assign(new EventEmitter(), {
+      mainFrame: {},
+      setWindowOpenHandler() {},
+      send: (...args) => this.messages.push(args),
+    });
     shown = false;
     closed = false;
 
@@ -213,8 +218,9 @@ function trayFixture(t, { signedIn = false, fetch } = {}) {
       this.emit("ready-to-show");
     }
     show() { this.shown = true; }
+    hide() { this.shown = false; }
     focus() {}
-    close() { this.closed = true; this.emit("closed"); }
+    close() { this.closed = true; this.shown = false; this.emit("closed"); }
     isDestroyed() { return this.closed; }
   }
   const fixture = createProductionTsLoader({
@@ -264,36 +270,43 @@ function trayFixture(t, { signedIn = false, fetch } = {}) {
   };
 }
 
-test("production tray requires explicit consent to upload and a lock during consent prevents capture", {
+test("a saved account automatically captures the primary display and manual restart retains consent guards", {
   skip: !["darwin", "win32"].includes(process.platform),
 }, async t => {
   const f = trayFixture(t, { signedIn: true });
   await settle();
   assert.equal(f.panels.length, 0);
-  assert.equal(f.captures.length, 0);
+  assert.equal(f.captures.length, 1);
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].url, "https://passwisely.cn/api/desktop/passexam");
+  assert.equal(f.entry("结束本次采集").enabled, true);
+  f.entry("结束本次采集").click();
+  assert.equal(f.entry("开始采集").enabled, true);
+
   const start = () => f.entry("开始采集").submenu[0].click();
   start();
   assert.match(f.prompts[0].options.detail, /https:\/\/passwisely\.cn\/api.*大模型/);
   f.powerMonitor.emit("lock-screen");
   f.prompts[0].resolve({ response: 1 });
   await settle();
-  assert.equal(f.captures.length, 0);
+  assert.equal(f.captures.length, 1);
   f.powerMonitor.emit("unlock-screen");
   start();
   f.prompts[1].resolve({ response: 0 });
   await settle();
-  assert.equal(f.captures.length, 0);
+  assert.equal(f.captures.length, 1);
   start();
   assert.equal(f.entry("结束本次采集").enabled, true);
   f.entry("结束本次采集").click();
   f.prompts[2].resolve({ response: 1 });
   await settle();
-  assert.equal(f.captures.length, 0);
+  assert.equal(f.captures.length, 1);
   assert.match(f.statuses.at(-1), /本次采集已结束/);
   assert.equal(f.entry("结束本次采集").enabled, false);
   start();
   f.prompts[3].resolve({ response: 1 });
   await settle();
+  // Restarting inside the one-minute window schedules rather than duplicates a capture.
   assert.equal(f.captures.length, 1);
   assert.equal(f.requests.length, 1);
   assert.match(f.statuses.at(-1), /采集中/);
@@ -303,7 +316,7 @@ test("production tray requires explicit consent to upload and a lock during cons
   assert.equal(f.entry("结束本次采集").enabled, false);
 });
 
-for (const mode of ["login", "register"]) test(`PassExam ${mode} opens on a signed-out launch and closes without starting capture`, {
+for (const mode of ["login", "register"]) test(`PassExam ${mode} hides the panel and starts primary-display capture`, {
   skip: !["darwin", "win32"].includes(process.platform),
 }, async t => {
   const accountEmail = "practice@example.invalid";
@@ -323,21 +336,61 @@ for (const mode of ["login", "register"]) test(`PassExam ${mode} opens on a sign
   const password = "fixture1234";
   assert.deepEqual(await f.invoke(panel, "authenticate", mode, accountEmail, password), { success: true });
   await settle();
-  assert.equal(panel.closed, true);
-  assert.equal(f.requests.length, 1);
+  assert.equal(panel.closed, false);
+  assert.equal(panel.shown, false);
+  assert.equal(f.requests.length, 2);
   assert.equal(f.requests[0].url, `https://passwisely.cn/api/auth/${mode}`);
   assert.equal(f.requests[0].init.redirect, "error");
   assert.deepEqual(JSON.parse(f.requests[0].init.body), {
     email: accountEmail, password, locale: mode === "register" ? "zh" : "en", client: "desktop",
   });
+  assert.equal(f.requests[1].url, "https://passwisely.cn/api/desktop/passexam");
+  assert.equal(f.requests[1].init.method, "POST");
+  assert.deepEqual(Buffer.from(f.requests[1].init.body), image.bytes);
   assert.equal(typeof f.savedAccount.encryptedToken, "string");
   assert.equal(f.savedAccount.plainToken, undefined);
-  assert.match(f.statuses.at(-1), /已登录，等待开始采集/);
-  assert.equal(f.entry("开始采集").enabled, true);
-  assert.equal(f.captures.length, 0);
+  assert.match(f.statuses.at(-1), /采集中/);
+  assert.equal(f.entry("开始采集").enabled, false);
+  assert.equal(f.entry("结束本次采集").enabled, true);
+  assert.equal(f.captures.length, 1);
   assert.equal(f.prompts.length, 0);
   f.entry("查看结果…").click();
-  assert.equal(f.panels.length, 2);
+  assert.equal(f.panels.length, 1);
+  assert.equal(panel.shown, true);
+  assert.equal(panel.closed, false);
+  assert.deepEqual(panel.messages.at(-1), ["passexam:show-results"]);
+});
+
+test("PassExam login rejects passwords outside 8–32 characters before any network request", {
+  skip: !["darwin", "win32"].includes(process.platform),
+}, async t => {
+  const f = trayFixture(t);
+  await settle();
+  const [panel] = f.panels;
+  for (const password of ["a".repeat(7), "a".repeat(33)]) {
+    assert.deepEqual(
+      await f.invoke(panel, "authenticate", "login", "practice@example.invalid", password),
+      { success: false, message: "登录密码须为 8 至 32 个字符。" },
+    );
+  }
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.captures.length, 0);
+});
+
+test("PassExam registration enforces 8–32 characters with a letter and number before any network request", {
+  skip: !["darwin", "win32"].includes(process.platform),
+}, async t => {
+  const f = trayFixture(t);
+  await settle();
+  const [panel] = f.panels;
+  for (const password of ["a1".concat("x".repeat(5)), "a1".concat("x".repeat(31)), "abcdefgh", "12345678"]) {
+    assert.deepEqual(
+      await f.invoke(panel, "authenticate", "register", "practice@example.invalid", password),
+      { success: false, message: "注册密码须为 8 至 32 个字符，且包含字母和数字。" },
+    );
+  }
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.captures.length, 0);
 });
 
 test("closing the registration panel aborts the request and prevents a late token from enabling capture", {

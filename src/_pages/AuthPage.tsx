@@ -170,13 +170,14 @@ export default function AuthPage({
                 name="password"
                 type="password"
                 autoComplete={mode === "login" ? "current-password" : "new-password"}
-                minLength={10}
+                minLength={8}
+                maxLength={32}
                 required
                 className="h-11 px-3 rounded-xl bg-white/[0.06] border border-white/10 outline-none focus:border-violet-400 text-white"
               />
               {mode === "register" && (
                 <span className="text-[10px] text-white/30">
-                  {isZh ? "至少 10 位，包含字母和数字" : "10+ characters with a letter and a number"}
+                  {isZh ? "8–32 位，包含字母和数字" : "8–32 characters with a letter and a number"}
                 </span>
               )}
             </label>

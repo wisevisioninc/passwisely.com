@@ -65,12 +65,12 @@ export function validateCredentials(email: string, password: unknown): string | 
 export function validatePassword(password: unknown): string | null {
   if (
     typeof password !== "string" ||
-    password.length < 10 ||
-    password.length > 128 ||
+    password.length < 8 ||
+    password.length > 32 ||
     !/[A-Za-z]/.test(password) ||
     !/\d/.test(password)
   ) {
-    return "Password must be 10–128 characters and include a letter and a number.";
+    return "Password must be 8–32 characters and include a letter and a number.";
   }
   return null;
 }

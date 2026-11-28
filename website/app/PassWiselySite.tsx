@@ -36,7 +36,7 @@ const copy = {
     authRegister: "创建账户",
     email: "邮箱",
     password: "密码",
-    passwordHint: "至少 10 位，包含字母和数字",
+    passwordHint: "8–32 位；注册或设置新密码时需包含字母和数字",
     submitLogin: "登录",
     submitRegister: `注册并领取 ${TRIAL_CREDITS} 积分`,
     switchRegister: "还没有账户？立即注册",
@@ -67,7 +67,7 @@ const copy = {
     authRegister: "Create your account",
     email: "Email",
     password: "Password",
-    passwordHint: "10+ characters with a letter and a number",
+    passwordHint: "8–32 characters; registration and new passwords require a letter and a number",
     submitLogin: "Sign in",
     submitRegister: `Create account + get ${TRIAL_CREDITS} credits`,
     switchRegister: "New to PassWisely? Create an account",
@@ -550,7 +550,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
                           ? "current-password"
                           : "new-password"
                       }
-                      minLength={10}
+                      minLength={8} maxLength={32}
                       required
                     />
                     <small>{t.passwordHint}</small>
@@ -629,7 +629,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
                     name="newPassword"
                     type="password"
                     autoComplete="new-password"
-                    minLength={10}
+                    minLength={8} maxLength={32}
                     required
                   />
                   <small>{t.passwordHint}</small>
@@ -640,7 +640,7 @@ export function PassWiselySite({ initialDashboard = false }: { initialDashboard?
                     name="confirmPassword"
                     type="password"
                     autoComplete="new-password"
-                    minLength={10}
+                    minLength={8} maxLength={32}
                     required
                   />
                 </label>

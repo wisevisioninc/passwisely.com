@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { createProductionTsLoader } from "../../desktop-api/tests/helpers/production-typescript.mjs";
 
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 
@@ -75,4 +76,24 @@ test("desktop login uses the app icon, precise errors, and a quit control", asyn
       new URL("../../assets/icons/png/icon-192x192.png", import.meta.url),
     ),
   );
+});
+
+
+test("shared registration and new-password policy enforces 8–32 characters with letters and numbers", () => {
+  const { validatePassword } = createProductionTsLoader({
+    env: {},
+    mocks: {
+      "next/headers": { cookies: async () => { throw new Error("No cookie access expected"); } },
+      "@/lib/supabase": {},
+    },
+  })(new URL("../lib/auth.ts", import.meta.url).pathname);
+  for (const password of ["a1".concat("x".repeat(6)), "a1".concat("x".repeat(30))]) {
+    assert.equal(validatePassword(password), null);
+  }
+  for (const password of ["a1".concat("x".repeat(5)), "a1".concat("x".repeat(31)), "abcdefgh", "12345678"]) {
+    assert.equal(
+      validatePassword(password),
+      "Password must be 8–32 characters and include a letter and a number.",
+    );
+  }
 });

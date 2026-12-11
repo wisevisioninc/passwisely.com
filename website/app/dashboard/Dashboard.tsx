@@ -9,6 +9,7 @@ import { CREDIT_PACKS, type CreditPackId } from "../../lib/payments/catalog";
 import { DOWNLOAD_ARTIFACTS, type DownloadPlatform } from "../../lib/downloads";
 import { PassExamDownloads } from "../PassExamDownloads";
 import { PassExamResults } from "./PassExamResults";
+import { OperationsPanel } from "../admin/OperationsPanel";
 
 export interface DashboardProps {
   product?: SiteProduct;
@@ -22,7 +23,7 @@ export interface DashboardProps {
   onUnauthorized: () => void;
   refreshRevision?: number;
 }
-type UsageResponse = AccountUsageReport & { user: AccountUser };
+type UsageResponse = AccountUsageReport & { user: AccountUser; canViewOperations?: boolean };
 type UsageState = { key: string; data: UsageResponse; error: false } | { key: string; data: null; error: true };
 type ChartMetric = "recordedRequests" | "totalTokens" | "netCreditsUsed";
 type IconName = "grid" | "chart" | "book" | "wallet" | "download" | "arrow" | "logout" | "refresh" | "clock" | "check" | "token" | "external" | "apple" | "windows";
@@ -118,6 +119,8 @@ export function Dashboard(props: DashboardProps) {
   const callbacks = useRef(props);
   const requestKey = `${days}:${refresh}:${props.refreshRevision ?? 0}`;
   const data = usage?.key === requestKey ? usage.data : null;
+  const canViewOperations = !passExam && !logoutBusy && usage?.data?.canViewOperations === true;
+  const operationsSelected = canViewOperations && section === "operations";
   const passExamAccountId = logoutBusy ? undefined : usage?.data?.user.id;
   const error = usage?.key === requestKey && usage.error;
   const loading = !data && !error;
@@ -157,6 +160,7 @@ export function Dashboard(props: DashboardProps) {
       const hash = window.location.hash.slice(1);
       if (passExam && hash === "dashboard-main") return;
       const sections = passExam ? ["passexam", "usage", "billing", "downloads"] : ["usage", "billing", "downloads"];
+      if (canViewOperations) sections.push("operations");
       selectSection(sections.includes(hash) ? hash : "dashboard-overview");
     };
     hashChanged();
@@ -166,7 +170,7 @@ export function Dashboard(props: DashboardProps) {
       window.removeEventListener("hashchange", hashChanged);
       if (passExam) window.removeEventListener("popstate", hashChanged);
     };
-  }, [passExam, selectSection]);
+  }, [canViewOperations, passExam, selectSection]);
   const format = useMemo(() => new Intl.NumberFormat(zh ? "zh-CN" : "en-US"), [zh]);
   const dateTime = (value: string) => new Intl.DateTimeFormat(zh ? "zh-CN" : "en-GB", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
   async function nextPage() {
@@ -205,6 +209,7 @@ export function Dashboard(props: DashboardProps) {
     { id: "downloads", icon: "download", label: zh ? "下载应用" : "Downloads" },
   ];
   const productNav = passExam ? nav : nav.filter(item => item.id !== "passexam");
+  if (canViewOperations) productNav.push({ id: "operations", icon: "book", label: zh ? "运营" : "Operations" });
   const showOverview = !passExam || section === "dashboard-overview";
   const showUsage = !passExam || section === "usage";
   const openPassExamTab = (id: string) => {
@@ -230,11 +235,21 @@ export function Dashboard(props: DashboardProps) {
     openPassExamTab(productNav[next].id);
   }
   function openSectionLink(event: MouseEvent<HTMLAnchorElement>, id: string) {
-    if (passExam && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+    const modifiedClick = event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
+    if (passExam) {
+      if (!modifiedClick) {
+        event.preventDefault();
+        openPassExamTab(id);
+      }
+      return;
+    }
+    if (modifiedClick) return;
+    selectSection(id);
+    if (operationsSelected || id === "operations") {
       event.preventDefault();
-      openPassExamTab(id);
-    } else if (!passExam) {
-      selectSection(id);
+      const hash = "#" + id;
+      if (window.location.hash !== hash) window.history.pushState(window.history.state, "", hash);
+      window.requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView());
     }
   }
   const activity = <>
@@ -319,15 +334,17 @@ export function Dashboard(props: DashboardProps) {
           onKeyDown={event => navigatePassExamTabs(event, index)}>
           <Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}
         </button>)}
-      </div> : <nav>{productNav.map(item => <a href={`#${item.id}`} key={item.id} aria-current={section === item.id ? "location" : undefined} onClick={() => selectSection(item.id)}><Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}</a>)}</nav>}
+      </div> : <nav>{productNav.map(item => <a href={`#${item.id}`} key={item.id} aria-current={section === item.id ? "location" : undefined} onClick={event => openSectionLink(event, item.id)}><Icon name={item.icon}/><span>{item.label}</span>{section === item.id && <i/>}</a>)}</nav>}
       <div className="pd-sidebar-bottom"><Link href="/" className="pd-home-link">{zh ? "回到官网" : "Back to website"}<Icon name="external" size={14}/></Link><button className="pd-account" aria-label={zh ? "我的账户与安全" : "My account and security"} onClick={onAccount} disabled={logoutBusy} type="button"><span className="pd-avatar">{data ? data.user.email.slice(0, 1).toUpperCase() : "P"}</span><span><strong>{zh ? "我的账户" : "My account"}</strong><small>{data ? data.user.email : zh ? "账户与安全" : "Account & security"}</small></span><Icon name="arrow" size={15}/></button><button className="pd-logout" onClick={() => void logout()} disabled={logoutBusy} type="button"><Icon name="logout" size={16}/>{logoutBusy ? zh ? "正在退出…" : "Signing out…" : zh ? "退出登录" : "Sign out"}</button>{logoutError && <p className="pd-sidebar-error" role="alert">{zh ? "退出失败，请重试。" : "Could not sign out. Please retry."}</p>}</div>
     </aside>
     <main className="pd-main" id="dashboard-main" tabIndex={passExam ? -1 : undefined}>
-      <header className="pd-topbar"><div className="pd-breadcrumb">WORKSPACE <span>/</span> <strong>{passExam ? productNav.find(item => item.id === section)?.label : "Dashboard"}</strong></div><div className="pd-top-actions"><div className="pd-locale" aria-label={zh ? "语言" : "Language"}><button onClick={() => onLocale("zh")} aria-pressed={zh} type="button">中</button><span>/</span><button onClick={() => onLocale("en")} aria-pressed={!zh} type="button">EN</button></div><span className="pd-private"><Icon name="check" size={13}/>{zh ? "仅你可见" : "Private to you"}</span></div></header>
+      <header className="pd-topbar"><div className="pd-breadcrumb">WORKSPACE <span>/</span> <strong>{passExam || operationsSelected ? productNav.find(item => item.id === section)?.label : "Dashboard"}</strong></div><div className="pd-top-actions"><div className="pd-locale" aria-label={zh ? "语言" : "Language"}><button onClick={() => onLocale("zh")} aria-pressed={zh} type="button">中</button><span>/</span><button onClick={() => onLocale("en")} aria-pressed={!zh} type="button">EN</button></div><span className="pd-private"><Icon name="check" size={13}/>{zh ? "仅你可见" : "Private to you"}</span></div></header>
       {passExam ? productNav.map(item => <div key={item.id} id={`pd-panel-${item.id}`} role="tabpanel"
         className="pd-tab-panel" aria-labelledby={`pd-tab-${item.id}`} hidden={section !== item.id} tabIndex={0}>
         {(item.id === "passexam" || section === item.id) && panels[item.id]}
-      </div>) : <>{activity}{billing}{downloads}</>}
+      </div>) : operationsSelected
+        ? <div id="operations"><OperationsPanel locale={locale} basePath={basePath}/></div>
+        : <>{activity}{billing}{downloads}</>}
       <footer className="pd-footer"><span>© {new Date().getUTCFullYear()} {productName}</span><span>{zh ? "准备充分，表达从容。" : "Prepared with purpose."}</span></footer>
     </main>
   </div>;

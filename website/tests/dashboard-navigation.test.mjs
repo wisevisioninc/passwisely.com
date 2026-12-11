@@ -73,6 +73,7 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
   const { PassWiselySite } = load(fileURLToPath(new URL("app/PassWiselySite.tsx", website)));
   const { Dashboard } = load(fileURLToPath(new URL("app/dashboard/Dashboard.tsx", website)));
   const { PassExamResults } = load(fileURLToPath(new URL("app/dashboard/PassExamResults.tsx", website)));
+  const { OperationsPanel } = load(fileURLToPath(new URL("app/admin/OperationsPanel.tsx", website)));
   let passExamFrame;
   function render(Component, props, key) {
     frame = frames.get(key) || { index: 0, slots: [] }; frame.index = 0; frames.set(key, frame);
@@ -83,6 +84,11 @@ function application(t, siteProps = {}, artifactManifest = downloadManifest) {
     artifacts: load(fileURLToPath(new URL("lib/downloads.ts", website))).DOWNLOAD_ARTIFACTS,
     render() { const root = views.unwrap(render(PassWiselySite, siteProps, "site")); const dashboard = walk(root, e => e.type === Dashboard)[0]; return dashboard ? [root, render(Dashboard, dashboard.props, "dashboard")] : root; },
     dashboard(props) { return render(Dashboard, props, "standalone-dashboard"); },
+    operations(tree) {
+      const panel = walk(tree, item => item.type === OperationsPanel)[0];
+      assert.ok(panel, "Missing operations panel");
+      return render(OperationsPanel, panel.props, "operations");
+    },
     passExam(tree) {
       const result = walk(tree, e => e.type === PassExamResults)[0];
       assert.ok(result, "Missing PassExam results section");
@@ -259,6 +265,73 @@ test("Dashboard page is a public noindex shell; it fetches one combined authenti
   assert.equal(walk(boundary, e => e.type?.name === "Dashboard").length, 1);
   const callbacks = element(tree, "Dashboard").props; tree = app.render(); app.flushEffects(); await settle();
   assert.equal(element(tree, "Dashboard").props.onUser, callbacks.onUser); assert.equal(element(tree, "Dashboard").props.onUnauthorized, callbacks.onUnauthorized); assert.equal(calls.length, 1);
+});
+
+for (const [product, canViewOperations] of [["passwisely", false], ["passexam", true]]) {
+  test(`${product} Dashboard blocks the operations link and deep link without a PassWisely grant`, async t => {
+    browser(t, { pathname: "/dashboard", hash: "#operations" });
+    const calls = [];
+    t.mock.method(globalThis, "fetch", async url => {
+      calls.push(url);
+      return Response.json({ ...report(), canViewOperations });
+    });
+    const app = application(t, { initialDashboard: true, product });
+    await mounted(app);
+    const tree = app.render();
+    assert.equal(walk(tree, node => node.props?.href === "#operations" || node.type?.name === "OperationsPanel").length, 0);
+    assert.deepEqual(calls, ["/api/account/usage?days=30"]);
+  });
+}
+
+test("Authorized Dashboard opens operations on selection and can retry and switch report dates", async t => {
+  const b = browser(t, { pathname: "/dashboard" });
+  const asOf = "2026-11-20T12:00:00Z";
+  const metrics = { totalUsers: 4, newUsersToday: 1, newUsersYesterday: 2,
+    payingUsers: 1, payingUsers30d: 1, amounts: [], downloads7d: 12 };
+  const lastReport = { date: "2026-11-19", asOf: null, metrics: { ...metrics, totalUsers: 3 },
+    registrations: [], audience: [], headhunter: { status: "", text: "", stages: [] },
+    activities: [], competitors: [], analysis: [], sources: [], notes: [] };
+  let operationsRequests = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.startsWith("/api/account/usage")) return Response.json({ ...report(), canViewOperations: true });
+    assert.equal(url, "/api/admin/operations");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.credentials, "same-origin");
+    assert.ok(init.signal instanceof AbortSignal);
+    return ++operationsRequests === 1
+      ? Response.json({ live: [], reports: [] })
+      : Response.json({ live: { asOf, metrics, registrations: [], downloads: [], audience: [] }, reports: [lastReport] });
+  });
+  const app = application(t, { initialDashboard: true });
+  const tree = await mounted(app);
+  assert.equal(walk(tree, node => node.props?.href === "#operations").length, 1);
+  assert.equal(walk(tree, node => node.type?.name === "OperationsPanel").length, 0);
+  assert.equal(operationsRequests, 0);
+
+  window.location.hash = "#operations";
+  b.dispatch("hashchange");
+  const selected = app.render();
+  assert.equal(walk(selected, node => node.props?.href === "#operations")[0].props["aria-current"], "location");
+  app.operations(selected);
+  app.flushEffects();
+  await settle();
+  const failed = app.operations(app.render());
+  assert.match(text(failed), /Operations data is temporarily unavailable/);
+  button(failed, "Try again").props.onClick();
+  app.operations(app.render());
+  app.flushEffects();
+  await settle();
+
+  let panel = app.operations(app.render());
+  assert.equal(element(panel, "Metrics").props.metrics.totalUsers, 4);
+  assert.equal(element(panel, "ReportDetails").props.report.date, lastReport.date);
+  assert.equal(walk(panel, node => node.type === "time" && node.props.dateTime === asOf).length, 1);
+  walk(panel, node => node.type === "select")[0].props.onChange({ target: { value: lastReport.date } });
+  panel = app.operations(app.render());
+  assert.equal(element(panel, "Metrics").props.metrics.totalUsers, 3);
+  assert.match(text(panel), /Beijing time.*Unavailable/);
+  assert.equal(walk(panel, node => node.type?.name === "Downloads").length, 0);
+  assert.equal(operationsRequests, 2);
 });
 
 test("PassExam result tab reads same-account results only after Dashboard authentication, then clears on sign-out", async t => {

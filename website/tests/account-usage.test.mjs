@@ -113,10 +113,12 @@ test("account usage database owner and authenticated API", async t => {
       const route = createProductionTsLoader({ mocks: {
         "@/lib/auth": { getApiUser: async () => { authReads++; return account; } },
         "@/lib/account-usage": { ...real, parseUsageQuery: url => real.parseUsageQuery(url,NOW) },
+        "@/lib/operations-access": { canViewOperations: async user => user.id === userA },
       } })(routePath);
       const response = await route.GET(new Request(`https://example.invalid/api/account/usage?user_id=${userB}`));
       assert.equal(response.status,200); assert.equal(authReads,1); assert.match(response.headers.get("cache-control"),/no-store/);
       const body=await response.json(); assert.equal(body.user.id,userA); assert.equal(body.summary.recordedRequests,1025); assert.equal(calls.at(-1).p_user_id,userA);
+      assert.equal(body.canViewOperations,true);
       const previousCalls=calls.length;
       for(const createdAt of ["2026-09-31T12:00:00Z", "2026-10-21T13:00:00.000001Z"]) {
         const cursor=Buffer.from(JSON.stringify({version:1,days:30,asOf:NOW.toISOString(),createdAt,id:randomUUID()})).toString("base64url");
@@ -128,7 +130,7 @@ test("account usage database owner and authenticated API", async t => {
       const failure=await route.GET(new Request("https://example.invalid/api/account/usage"));
       assert.equal(failure.status,503); assert.equal((await failure.json()).code,"USAGE_UNAVAILABLE");
       const invalid=await route.GET(new Request("https://example.invalid/api/account/usage?days=365")); assert.equal(invalid.status,400);
-      const anonymous=createProductionTsLoader({mocks:{"@/lib/auth":{getApiUser:async()=>null},"@/lib/account-usage":{getAccountUsage:()=>assert.fail("unauthenticated database call"),parseUsageQuery:()=>assert.fail("unauthenticated parse")}}})(routePath);
+      const anonymous=createProductionTsLoader({mocks:{"@/lib/auth":{getApiUser:async()=>null},"@/lib/account-usage":{getAccountUsage:()=>assert.fail("unauthenticated database call"),parseUsageQuery:()=>assert.fail("unauthenticated parse")},"@/lib/operations-access":{canViewOperations:()=>assert.fail("unauthenticated operations check")}}})(routePath);
       const denied=await anonymous.GET(new Request("https://example.invalid/api/account/usage")); assert.equal(denied.status,401);
       for(const result of [response,failure,invalid,denied]) {
         assert.match(result.headers.get("cache-control"),/no-store/); assert.match(result.headers.get("cache-control"),/private/);

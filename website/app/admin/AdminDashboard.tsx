@@ -9,9 +9,10 @@ import type {
   DailyUsage,
 } from "@/lib/admin-data";
 import { AI_PROVIDER_CATALOG, isAiProvider } from "@/lib/ai-catalog";
+import { OperationsPanel } from "./OperationsPanel";
 
-type View = "overview" | "services" | "settings";
-type IconName = "overview" | "services" | "settings" | "users" | "activity" | "coins" | "revenue" | "refresh" | "logout";
+type View = "overview" | "services" | "settings" | "operations";
+type IconName = "overview" | "services" | "settings" | "operations" | "users" | "activity" | "coins" | "revenue" | "refresh" | "logout";
 
 const EMPTY: AdminStats = {
   generatedAt: "",
@@ -118,6 +119,7 @@ function Icon({ name }: { name: IconName }) {
     overview: <><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></>,
     services: <><path d="M4 7h16M7 4v6M17 4v6M5 14h14v6H5z"/><path d="M8 17h.01M11 17h.01"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.09A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3V9.6h.09A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.2.38.6.76 1 .96.34.18.72.27 1.1.27h.09v4h-.09a1.7 1.7 0 0 0-1.1.4 1.7 1.7 0 0 0-1 .37Z"/></>,
+    operations: <><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/></>,
     users: <><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></>,
     activity: <polyline points="3 12 7 12 10 4 14 20 17 12 21 12"/>,
     coins: <><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></>,
@@ -184,7 +186,7 @@ function MetricCard({ icon, label, value, detail, accent }: { icon: IconName; la
   </article>;
 }
 
-export default function AdminDashboard() {
+export default function AdminDashboard({ showOperations = false }: { showOperations?: boolean }) {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
   const [stats, setStats] = useState<AdminStats>(EMPTY);
   const [settings, setSettings] = useState<Record<string, string>>({});
@@ -313,7 +315,15 @@ export default function AdminDashboard() {
     { id: "overview" as const, label: "运营概览", icon: "overview" as const },
     { id: "services" as const, label: "服务监控", icon: "services" as const },
     { id: "settings" as const, label: "站点设置", icon: "settings" as const },
+    ...(showOperations ? [{ id: "operations" as const, label: "运营", icon: "operations" as const }] : []),
   ];
+  const activeView = nav.find(item => item.id === view)?.label;
+  const subtitles: Record<View, string> = {
+    overview: "关键增长、使用与收入表现",
+    services: "线上依赖、交付链路与服务器资源",
+    settings: "控制注册与对外服务信息",
+    operations: "运营日报与历史快照",
+  };
   const activeRate = stats.totalUsers ? Math.round(stats.mau / stats.totalUsers * 1000) / 10 : 0;
   const payingRate = stats.newUsers30d ? Math.round(stats.payingUsers30d / stats.newUsers30d * 1000) / 10 : 0;
   const selectedAiProvider = isAiProvider(settings.ai_default_provider)
@@ -326,15 +336,23 @@ export default function AdminDashboard() {
   return <main className="admin-app">
     <aside className="admin-sidebar">
       <div className="admin-brand"><img src="/passwisely-logo-192.png" alt="PassWisely" width="42" height="42" /><div><strong>PassWisely</strong><span>Admin Console</span></div></div>
-      <nav>{nav.map((item) => <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => setView(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav>
+      <nav className={showOperations ? "admin-nav-with-operations" : undefined}>
+        {nav.map(item => <button key={item.id} className={view === item.id ? "active" : ""}
+          aria-current={view === item.id ? "page" : undefined} aria-label={item.label} type="button"
+          onClick={() => setView(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}
+      </nav>
       <div className="admin-sidebar-status"><i className={healthyServices === stats.services.length ? "healthy" : "warning"}/><div><strong>{healthyServices}/{stats.services.length || 0} 服务正常</strong><span>每分钟自动更新</span></div></div>
       <button className="admin-logout" onClick={logout}><Icon name="logout"/><span>退出登录</span></button>
     </aside>
 
     <section className="admin-main">
-      <header className="admin-topbar"><div><span className="admin-kicker">PASSWISELY · 运营中心</span><h1>{nav.find((item) => item.id === view)?.label}</h1><p>{view === "overview" ? "关键增长、使用与收入表现" : view === "services" ? "线上依赖、交付链路与服务器资源" : "控制注册与对外服务信息"}</p></div><div className="admin-top-actions"><div className="admin-live"><i/> 实时</div><button onClick={() => load().catch((reason) => setError(String(reason)))} disabled={refreshing}><Icon name="refresh"/>{refreshing ? "更新中" : "刷新数据"}</button></div></header>
+      <header className="admin-topbar">
+        <div><span className="admin-kicker">PASSWISELY · 运营中心</span><h1>{activeView}</h1><p>{subtitles[view]}</p></div>
+        {view !== "operations" && <div className="admin-top-actions"><div className="admin-live"><i/> 实时</div><button onClick={() => load().catch((reason) => setError(String(reason)))} disabled={refreshing}><Icon name="refresh"/>{refreshing ? "更新中" : "刷新数据"}</button></div>}
+      </header>
       {error && <div className="admin-error admin-global-error">{error}</div>}
 
+      {view === "operations" && showOperations && <OperationsPanel showHeading={false}/>}
       {view === "overview" && <>
         <section className="admin-metric-grid">
           <MetricCard icon="users" label="总用户" value={formatNumber(stats.totalUsers)} detail={`今日 +${formatNumber(stats.newUsersToday)} · 近 7 日 +${formatNumber(stats.newUsers7d)}`} accent="violet" />
@@ -399,7 +417,7 @@ export default function AdminDashboard() {
         <aside className="admin-card admin-settings-note"><span className="admin-card-kicker">SECURITY</span><h2>安全说明</h2><p>默认 API Key 使用管理员会话密钥派生的 AES-GCM 密钥加密后存入 Supabase；管理接口只返回“是否已配置”，不会返回密钥内容。</p><ul><li>修改渠道时请同时更新对应 API Key</li><li>配置将在 10 秒内作用于新的模型请求</li><li>服务器环境变量仅作为数据库不可用时的回退</li><li>建议每 90 天轮换管理员密码和模型密钥</li></ul></aside>
       </section>}
 
-      <footer className="admin-footer"><span>数据时间：{stats.generatedAt ? new Date(stats.generatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }) : "—"}</span><span>自动刷新间隔 60 秒 · Asia/Shanghai</span></footer>
+      {view !== "operations" && <footer className="admin-footer"><span>数据时间：{stats.generatedAt ? new Date(stats.generatedAt).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false }) : "—"}</span><span>自动刷新间隔 60 秒 · Asia/Shanghai</span></footer>}
     </section>
   </main>;
 }

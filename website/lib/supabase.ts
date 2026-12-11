@@ -74,7 +74,7 @@ function messageFromPayload(payload: unknown, fallback: string): string {
 async function request<T>(
   path: string,
   init: RequestInit,
-  options: { accessToken?: string; admin?: boolean } = {},
+  options: { accessToken?: string; admin?: boolean; onHeaders?: (headers: Headers) => void } = {},
 ): Promise<T> {
   const isPassExam = getSiteProduct() === "passexam";
   if (isPassExam && (!options.admin || !path.startsWith("/rest/v1/"))) {
@@ -114,6 +114,7 @@ async function request<T>(
       payload,
     );
   }
+  options.onHeaders?.(response.headers);
   return payload as T;
 }
 
@@ -308,6 +309,33 @@ export async function adminRest<T>(
 ): Promise<T> {
   if (getSiteProduct() === "passexam") path = getPassExamRestPath(path);
   return request<T>(`/rest/v1/${path}`, init, { admin: true });
+}
+
+export async function adminRestCount(
+  table: "profiles" | "download_events" | "usage_events" | "resume_agent_runs",
+  filters: URLSearchParams,
+  signal?: AbortSignal,
+): Promise<number> {
+  const query = new URLSearchParams(filters);
+  query.set("select", "id");
+  query.set("limit", "1");
+  const path = `${table}?${query}`;
+  let count: number | undefined;
+  await request(`/rest/v1/${getSiteProduct() === "passexam" ? getPassExamRestPath(path) : path}`, {
+    method: "HEAD",
+    headers: { prefer: "count=exact" },
+    signal,
+  }, {
+    admin: true,
+    onHeaders(headers) {
+      const match = /\/(\d+)$/.exec(headers.get("content-range") ?? "");
+      if (match) count = Number(match[1]);
+    },
+  });
+  if (count === undefined || !Number.isSafeInteger(count)) {
+    throw new Error("Exact Supabase count is unavailable.");
+  }
+  return count;
 }
 
 export function adminRpc<T>(

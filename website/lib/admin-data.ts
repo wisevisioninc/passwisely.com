@@ -276,7 +276,7 @@ export async function getAdminStats(): Promise<AdminStats> {
 
 export async function getAdminSettings(): Promise<Record<string, string>> {
   const rows = await adminRest<Array<{ key: string; value: string }>>(
-    "admin_settings?select=key,value&order=key.asc",
+    "admin_settings?select=key,value&key=not.like.passwisely.ops.*&order=key.asc",
   );
   const settings = Object.fromEntries(rows.map((row) => [row.key, row.value]));
   const defaultProvider = isAiProvider(settings.ai_default_provider)

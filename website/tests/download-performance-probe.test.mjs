@@ -8,8 +8,7 @@ test("download probe uses HEAD plus a bounded range sample", async () => {
   const sampleBytes = new Uint8Array(1024);
   const result = await probeArtifact(
     "mac-arm64",
-    "PassWisely.dmg",
-    { releaseBase: "https://downloads.example.test" },
+    { installerUrl: async (_platform, method) => `https://downloads.example.test/${method}` },
     async (url, init) => {
       requests.push({ url, init });
       if (init.method === "HEAD") return new Response(null, { status: 200, headers: { "content-length": "10485760" } });
@@ -20,6 +19,7 @@ test("download probe uses HEAD plus a bounded range sample", async () => {
   assert.equal(result.object_bytes, 10_485_760);
   assert.equal(result.sample_bytes, 1024);
   assert.equal(requests.length, 2);
+  assert.deepEqual(requests.map(record => record.url), ["https://downloads.example.test/HEAD", "https://downloads.example.test/GET"]);
   assert.match(requests[1].init.headers.range, /^bytes=0-/);
 });
 

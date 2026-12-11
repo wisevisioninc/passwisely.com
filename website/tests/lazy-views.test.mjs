@@ -33,7 +33,7 @@ for (const initialDashboard of [false, true]) test(`real React streaming SSR res
   if (initialDashboard) {
     assert.match(html, /Dashboard/);
     assert.match(html, /aria-label="统计期间"/);
-    assert.match(html, /\/api\/download\/mac-x64/);
+    assert.match(html, /\/api\/track-download\/mac-x64/);
   } else {
     assert.match(html, /每一场面试，都机灵地通过/);
     assert.match(html, /隐身 AI，助力你拿下/);

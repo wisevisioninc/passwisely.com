@@ -1,19 +1,20 @@
 import { pathToFileURL } from "node:url";
 
-const RELEASE_BASE =
-  "https://passwisely-releases-prod.oss-cn-beijing.aliyuncs.com/releases/v1.2.4";
-const ARTIFACTS = {
-  "mac-arm64": "PassWisely-macOS-arm64.dmg",
-  "mac-x64": "PassWisely-macOS-x64.dmg",
-  "windows-x64": "PassWisely-Windows-x64.exe",
-};
+import { readFileSync } from "node:fs";
+import { OSS_RELEASE_ORIGIN, signInstallerUrl } from "../lib/oss-release-signing.mjs";
+
+const { artifacts } = JSON.parse(readFileSync(new URL("../lib/download-artifacts.json", import.meta.url), "utf8"));
 const SAMPLE_BYTES = 256 * 1024;
 
 export function configFromEnvironment(environment = process.env) {
   const supabaseUrl = environment.SUPABASE_URL?.trim().replace(/\/+$/, "");
   const key = environment.SUPABASE_SECRET_KEY?.trim() || environment.SUPABASE_SERVICE_ROLE_KEY?.trim();
   if (!supabaseUrl || !key) throw new Error("Supabase server credentials are not configured.");
-  return { supabaseUrl, key, releaseBase: environment.PASSWISELY_RELEASE_BASE?.trim() || RELEASE_BASE };
+  return { supabaseUrl, key, installerUrl: (platform, method) => {
+    const { version, revision, filename } = artifacts[platform];
+    const revisionPath = revision > 1 ? `r${revision}/` : "";
+    return signInstallerUrl(`${OSS_RELEASE_ORIGIN}/releases/v${version}/${revisionPath}${filename}`, method, environment);
+  } };
 }
 
 function integerHeader(value) {
@@ -21,13 +22,14 @@ function integerHeader(value) {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
-export async function probeArtifact(platform, filename, config, fetchImplementation = globalThis.fetch) {
-  const url = `${config.releaseBase}/${encodeURIComponent(filename)}`;
+export async function probeArtifact(platform, config, fetchImplementation = globalThis.fetch) {
   let httpStatus = 0;
   try {
+    const headUrl = await config.installerUrl(platform, "HEAD");
     const headStartedAt = Date.now();
-    const head = await fetchImplementation(url, {
+    const head = await fetchImplementation(headUrl, {
       method: "HEAD",
+      redirect: "error",
       cache: "no-store",
       headers: { "user-agent": "PassWisely-Download-Monitor/1.0" },
       signal: AbortSignal.timeout(20_000),
@@ -36,9 +38,11 @@ export async function probeArtifact(platform, filename, config, fetchImplementat
     httpStatus = head.status;
     if (!head.ok) throw new Error(`HEAD returned ${head.status}`);
 
+    const sampleUrl = await config.installerUrl(platform, "GET");
     const transferStartedAt = Date.now();
-    const sample = await fetchImplementation(url, {
+    const sample = await fetchImplementation(sampleUrl, {
       method: "GET",
+      redirect: "error",
       cache: "no-store",
       headers: {
         range: `bytes=0-${SAMPLE_BYTES - 1}`,
@@ -91,8 +95,7 @@ export async function probeArtifact(platform, filename, config, fetchImplementat
 
 export async function runProbes(config, fetchImplementation = globalThis.fetch) {
   const samples = await Promise.all(
-    Object.entries(ARTIFACTS).map(([platform, filename]) =>
-      probeArtifact(platform, filename, config, fetchImplementation)),
+    Object.keys(artifacts).map(platform => probeArtifact(platform, config, fetchImplementation)),
   );
   const persisted = samples.map(({ error: _error, ...sample }) => sample);
   const response = await fetchImplementation(`${config.supabaseUrl}/rest/v1/download_performance_samples`, {

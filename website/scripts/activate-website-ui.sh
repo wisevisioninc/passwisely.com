@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Switch only the website build. Desktop services, Nginx and releases stay intact.
+# Activate the staged website and restore the previous build if its smoke checks fail.
 [[ ${EUID} -eq 0 ]] || { echo "Run with sudo."; exit 1; }
 revision="${1:?Expected Git commit required}"
 staged_dist="${2:?Staged dist directory required}"
@@ -11,7 +11,7 @@ website="$repo/website"
 node=/home/jerry/.nvm/versions/node/v22.15.0/bin/node
 service=passwisely-web.service
 
-for path in "$staged_dist/server/wrangler.json" "$staged_dist/server/index.js" "$staged_dist/client" "$website/dist/server/.dev.vars"; do
+for path in "$staged_dist/server/wrangler.json" "$staged_dist/server/index.js" "$staged_dist/client" "$website/.env.production"; do
   [[ -e "$path" ]] || { echo "Missing: $path"; exit 1; }
 done
 sudo -u jerry git -C "$repo" diff --quiet
@@ -25,8 +25,10 @@ install -d -o jerry -g jerry -m 0700 "$backup"
 sudo -u jerry git -C "$repo" rev-parse HEAD > "$backup/previous-commit"
 next_dist=$(mktemp -d "$website/.dist-ui.XXXXXX")
 cp -a "$staged_dist/." "$next_dist/"
-# Reuse protected server configuration; this release changes presentation only.
-install -o jerry -g jerry -m 0600 "$website/dist/server/.dev.vars" "$next_dist/server/.dev.vars"
+# Keep the runtime binding if present. Production also loads website/.env.production.
+if [[ -f "$website/dist/server/.dev.vars" ]]; then
+  install -o jerry -g jerry -m 0600 "$website/dist/server/.dev.vars" "$next_dist/server/.dev.vars"
+fi
 chown -R jerry:jerry "$next_dist"
 
 switched=0
@@ -66,8 +68,12 @@ done
 curl --fail --silent --show-error --retry 3 --retry-delay 2 --max-time 20 https://passwisely.com/ -o "$backup/public.html"
 grep -q 'pw-hero-title' "$backup/public.html"
 for platform in mac-arm64 mac-x64 windows-x64; do
-  curl --fail --silent --show-error --head --max-time 20 "https://passwisely.com/api/download/$platform" > "$backup/download-$platform.headers"
-  grep -qiE '^location: https://[^ ]+/releases/v[0-9]+\.[0-9]+\.[0-9]+/' "$backup/download-$platform.headers"
+  for route in download track-download; do
+    headers="$backup/$route-$platform.headers"
+    status=$(curl --fail --silent --show-error --head --max-time 20 -o "$headers" -w '%{http_code}' "https://passwisely.com/api/$route/$platform")
+    [[ "$status" == 303 ]]
+    grep -qiE '^location: (/|https://passwisely\.com/)\?download=1[[:space:]]*$' "$headers"
+  done
 done
 systemctl is-active --quiet "$service"
 trap - ERR

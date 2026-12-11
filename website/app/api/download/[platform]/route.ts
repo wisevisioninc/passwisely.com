@@ -1,22 +1,11 @@
-import { downloadResponse } from "@/lib/downloads";
+import { installerDownload } from "@/lib/installer-download";
 
-async function downloadRedirect(
-  context: { params: Promise<{ platform: string }> },
-): Promise<Response> {
-  const { platform } = await context.params;
-  return downloadResponse(platform);
+type Context = { params: Promise<{ platform: string }> };
+
+export async function GET(_request: Request, { params }: Context) {
+  return installerDownload((await params).platform, "GET");
 }
 
-export async function GET(
-  _request: Request,
-  context: { params: Promise<{ platform: string }> },
-) {
-  return downloadRedirect(context);
-}
-
-export async function HEAD(
-  _request: Request,
-  context: { params: Promise<{ platform: string }> },
-) {
-  return downloadRedirect(context);
+export async function HEAD(_request: Request, { params }: Context) {
+  return installerDownload((await params).platform, "HEAD");
 }

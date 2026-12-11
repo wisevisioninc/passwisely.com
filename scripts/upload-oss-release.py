@@ -14,6 +14,7 @@ import re
 import os
 from pathlib import Path
 from urllib.parse import quote
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from email.utils import formatdate
 
@@ -45,7 +46,7 @@ def upload(
     content_type = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
     date = formatdate(usegmt=True)
     resource = f"/{bucket}/{key}"
-    canonical_headers = "x-oss-forbid-overwrite:true\nx-oss-object-acl:public-read\n"
+    canonical_headers = "x-oss-forbid-overwrite:true\nx-oss-object-acl:private\n"
     string_to_sign = f"PUT\n\n{content_type}\n{date}\n{canonical_headers}{resource}"
     signature = base64.b64encode(
         hmac.new(
@@ -67,7 +68,7 @@ def upload(
     connection.putheader("Date", date)
     connection.putheader("Content-Type", content_type)
     connection.putheader("Content-Length", str(source.stat().st_size))
-    connection.putheader("x-oss-object-acl", "public-read")
+    connection.putheader("x-oss-object-acl", "private")
     connection.putheader("x-oss-forbid-overwrite", "true")
     connection.putheader("Authorization", f"OSS {access_key_id}:{signature}")
     connection.endheaders()
@@ -81,8 +82,8 @@ def upload(
         raise RuntimeError(
             f"OSS upload failed for {key}: HTTP {response.status}"
         )
-    # A conflict is only provisionally reusable: main verifies the public bytes
-    # against the local digest before accepting it or emitting a receipt.
+    # A conflict is only provisionally reusable: main verifies the stored bytes
+    # against the local digest and private access policy before emitting a receipt.
     return response.status != 409
 
 
@@ -94,23 +95,36 @@ def sha256_file(source: Path) -> str:
     return digest.hexdigest()
 
 
-def verify_public(source: Path, key: str, bucket: str, endpoint: str, digest: str) -> str:
+def verify_private(source: Path, key: str, bucket: str, endpoint: str, digest: str,
+                   access_key_id: str, access_key_secret: str) -> str:
     url = f"https://{bucket}.{endpoint}/{quote(key, safe='/')}"
     expected = source.stat().st_size
-    with urlopen(Request(url, method="HEAD"), timeout=30) as response:
-        if response.status != 200 or int(response.headers.get("Content-Length", "-1")) != expected:
-            raise RuntimeError(f"OSS size verification failed for {key}.")
+    try:
+        with urlopen(Request(url, method="HEAD"), timeout=30):
+            raise RuntimeError(f"OSS installer is publicly accessible: {key}.")
+    except HTTPError as error:
+        if error.code != 403:
+            raise RuntimeError(f"OSS anonymous check failed for {key}: HTTP {error.code}.") from None
+        error.close()
+    date = formatdate(usegmt=True)
+    signature = base64.b64encode(hmac.digest(
+        access_key_secret.encode(), f"GET\n\n\n{date}\n/{bucket}/{key}".encode(), "sha1",
+    )).decode()
+    request = Request(url, headers={"Date": date, "Authorization": f"OSS {access_key_id}:{signature}"})
     actual, received = hashlib.sha256(), 0
-    with urlopen(url, timeout=180) as response:
-        if response.status != 200:
-            raise RuntimeError(f"OSS public verification failed for {key}.")
-        while chunk := response.read(8 * 1024 * 1024):
-            received += len(chunk)
-            if received > expected:
-                raise RuntimeError(f"OSS public verification exceeded expected size for {key}.")
-            actual.update(chunk)
+    try:
+        with urlopen(request, timeout=180) as response:
+            if response.status != 200 or int(response.headers.get("Content-Length", "-1")) != expected:
+                raise RuntimeError(f"OSS size verification failed for {key}.")
+            while chunk := response.read(8 * 1024 * 1024):
+                received += len(chunk)
+                if received > expected:
+                    raise RuntimeError(f"OSS verification exceeded expected size for {key}.")
+                actual.update(chunk)
+    except HTTPError as error:
+        raise RuntimeError(f"OSS authorized verification failed for {key}: HTTP {error.code}.") from None
     if received != expected or actual.hexdigest() != digest:
-        raise RuntimeError(f"OSS public digest verification failed for {key}.")
+        raise RuntimeError(f"OSS digest verification failed for {key}.")
     return url
 
 
@@ -154,9 +168,9 @@ def main() -> None:
         after = source.stat()
         if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
             raise RuntimeError(f"Installer changed during upload: {source}")
-        url = verify_public(source, key, args.bucket, args.endpoint, digest)
+        url = verify_private(source, key, args.bucket, args.endpoint, digest, access_key_id, access_key_secret)
         artifacts.append({"platform": platform, "filename": source.name, "url": url,
-                          "sha256": digest, "bytes": after.st_size, "publicSha256Verified": True, "created": created})
+                          "sha256": digest, "bytes": after.st_size, "sha256Verified": True, "anonymousAccessDenied": True, "created": created})
         print(f"verified={key} created={created} bytes={after.st_size} sha256={digest}")
     if args.manifest_out:
         with args.manifest_out.open("x", encoding="utf-8") as stream:

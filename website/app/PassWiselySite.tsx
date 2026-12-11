@@ -176,6 +176,7 @@ export function PassWiselySite({
   const localeKey = passExam ? "passexam_locale" : "pw_locale";
   const [locale, setLocale] = useState<Locale>("zh");
   const [authOpen, setAuthOpen] = useState(false);
+  const [downloadSignIn, setDownloadSignIn] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [paymentPack, setPaymentPack] = useState<PackId | null>(null);
   const [wechatPayment, setWechatPayment] = useState<{
@@ -310,10 +311,16 @@ export function PassWiselySite({
       else queueMicrotask(() => setNotice(nextLocale === "zh"
         ? "已返回账户，请以最新积分和订单状态为准。"
         : "Back to your account. Check your refreshed balance and order status."));
+    } else if (!passExam && !initialDashboard && params.get("download") === "1") {
+      queueMicrotask(() => {
+        setDownloadSignIn(true);
+        setAuthMode("register");
+        setAuthOpen(true);
+      });
     } else if (params.get("login") === "1") {
       queueMicrotask(() => { setAuthMode("login"); setAuthOpen(true); });
     }
-  }, [dashboardPath, initialDashboard, localeKey, refreshAccount]);
+  }, [dashboardPath, initialDashboard, localeKey, passExam, refreshAccount]);
 
   useEffect(() => {
     if (!wechatPayment) return;
@@ -385,7 +392,7 @@ export function PassWiselySite({
       accountRefreshGeneration.current++;
       setUser(payload.user);
       setAuthOpen(false);
-      window.location.assign(dashboardPath);
+      window.location.assign(downloadSignIn ? `${dashboardPath}#downloads` : dashboardPath);
     } catch {
       setNotice(locale === "zh" ? "连接失败，请重试。" : "Could not connect. Please try again.");
     } finally { setBusy(false); }
@@ -482,6 +489,7 @@ export function PassWiselySite({
   }
 
   function openAccount(mode: "login" | "register") {
+    setDownloadSignIn(false);
     if (user) window.location.assign(dashboardPath);
     else {
       setAuthMode(mode);
@@ -599,6 +607,9 @@ export function PassWiselySite({
             </button>
             <Logo product={product} />
             <h2>{authTitle}</h2>
+            {downloadSignIn && (authMode === "login" || authMode === "register") && (
+              <p>{locale === "zh" ? "登录后即可在控制台免费下载安装包。" : "Sign in to download the installer for free from your dashboard."}</p>
+            )}
             {(authMode === "login" || authMode === "register") && (
               <>
                 <form onSubmit={authenticate}>

@@ -135,3 +135,18 @@ Before enabling the new monthly checkout, review and apply `supabase/migrations/
 Use a source-pinned build and the reviewed release activation plan to update the web runtime and download routes. Initial-host provisioning scripts also manage units and certificates; they are not the release-update procedure.
 
 Keep migration 0010 and all credited rights during recovery. Once a monthly grant exists, returning to the old web runtime that reads only `profiles.credits` can restore HTTP routes while under-reporting the user's monthly balance. Prefer temporary maintenance and a forward recovery to a runtime using `get_credit_balance`; never delete grants, expire old permanent balances, or restore the old consumption/refund functions to match an old UI.
+
+### PassWisely installer delivery
+
+Both `/api/download/:platform` and `/api/track-download/:platform` require a
+PassWisely web session. Anonymous requests receive `303` to `/?download=1`.
+Signed-in requests receive a 15-minute, method-specific OSS redirect. The
+website runtime and download performance probe use the existing
+`ALIYUN_ACCESS_KEY_ID` and `ALIYUN_ACCESS_KEY_SECRET` bindings. The runtime
+credential needs `oss:GetObject` for the installer objects.
+
+Use `scripts/upload-oss-release.py` to upload private installers and verify
+both anonymous denial and the authenticated SHA-256 before updating the
+catalog. Validate each public download endpoint without a session and use a
+test account to check all three signed downloads with a byte range. Previously
+published installer objects must also be private to retire their direct links.

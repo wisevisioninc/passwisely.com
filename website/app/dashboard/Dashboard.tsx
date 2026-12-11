@@ -292,7 +292,7 @@ export function Dashboard(props: DashboardProps) {
                 <p>{chip}{artifact.legacy ? zh ? " · 旧版" : " · Legacy" : ""}{artifact.liveAudio === "not_included" ? zh ? " · 不含实时音频" : " · No live audio" : ""}</p>
               </div>
               {artifact.available
-                ? <a href={`/api/download/${platform}`} className="pd-download-link" aria-label={`${zh ? "下载" : "Download"} ${name}`}><Icon name="download" size={19}/></a>
+                ? <a href={`/api/track-download/${platform}`} className="pd-download-link" aria-label={`${zh ? "下载" : "Download"} ${name}`}><Icon name="download" size={19}/></a>
                 : <span className="pd-download-notice">{zh ? "安装包准备中，暂时无法下载。" : "Installer pending; not available yet."}</span>}
               {artifact.notice && <p className="pd-download-notice">{artifact.notice[locale]}</p>}
             </article>;

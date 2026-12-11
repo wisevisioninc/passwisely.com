@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { signInstallerUrl } from "../lib/oss-release-signing.mjs";
 import { createProductionTsLoader } from "../../desktop-api/tests/helpers/production-typescript.mjs";
 
 test("admin analytics migration covers growth, revenue, conversion, and usage", async () => {
@@ -54,6 +55,8 @@ test("production admin authentication does not fall back to default credentials"
 // it does not establish merchant-product permission or provider availability.
 const alipayConfigFixture = {
   PUBLIC_SITE_URL: "https://site.example.invalid",
+  ALIYUN_ACCESS_KEY_ID: "synthetic-oss-id",
+  ALIYUN_ACCESS_KEY_SECRET: "synthetic-oss-secret",
   ALIPAY_APP_ID: "synthetic-app",
   ALIPAY_SELLER_ID: "2088000000000000",
   ALIPAY_PRIVATE_KEY: "synthetic-application-key",
@@ -71,6 +74,8 @@ for (const [description, overrides, expectedState] of [
     const env = { ...alipayConfigFixture, ...overrides };
     const { getAdminHealth } = createProductionTsLoader({ mocks: {
       "cloudflare:workers": { env },
+      "./oss-release-signing.mjs": { signInstallerUrl },
+      "./download-artifacts.json": JSON.parse(await readFile(new URL("../lib/download-artifacts.json", import.meta.url), "utf8")),
       "@/lib/ai-catalog": { AI_PROVIDER_CATALOG: {} },
       "@/lib/ai-config": { getDefaultAiConfig: async () => null },
     } })(fileURLToPath(new URL("../lib/admin-health.ts", import.meta.url)));
@@ -78,7 +83,7 @@ for (const [description, overrides, expectedState] of [
     t.mock.method(globalThis, "fetch", async url => {
       requests.push(url);
       if (url === "http://127.0.0.1:3013/health") return Response.json({});
-      assert.ok(String(url).startsWith("https://site.example.invalid/"));
+      assert.ok(String(url).startsWith("https://site.example.invalid/") || new URL(url).searchParams.has("x-oss-signature"));
       return new Response(null, { status: 200 });
     });
     const report = await getAdminHealth(1);

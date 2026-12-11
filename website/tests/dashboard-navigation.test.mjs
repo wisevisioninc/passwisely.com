@@ -151,6 +151,18 @@ for (const mode of ["login", "register"]) test(`website ${mode} authenticates us
   assert.ok(!calls.some(([url]) => url === "/api/account/usage" || url === "/api/checkout"));
 });
 
+test("download gate opens registration and returns to Dashboard downloads after login", async t => {
+  const b = browser(t, { search: "?download=1" });
+  t.mock.method(globalThis, "fetch", async url => url === "/api/account" ? Response.json({}, { status: 401 }) : Response.json({ user: user() }));
+  const app = application(t);
+  const tree = await mounted(app);
+  assert.match(text(tree), /Sign in to download the installer/);
+  assert.equal(walk(tree, e => e.props?.role === "dialog")[0].props["aria-label"], "Create your account");
+  walk(tree, e => e.type === "button" && /Already registered/.test(text(e)))[0].props.onClick();
+  await submit(app.render());
+  assert.deepEqual(b.assigned, ["/dashboard#downloads"]);
+});
+
 test("failed sign-in stays on the form and the next successful submission can navigate", async t => {
   const b = browser(t, { search: "?login=1" }); let denied = true;
   t.mock.method(globalThis, "fetch", async url => url === "/api/account" ? Response.json({}, { status: 401 }) : denied ? Response.json({ error: "Password is incorrect." }, { status: 401 }) : Response.json({ user: user() }));
@@ -205,7 +217,7 @@ test("PassWisely and PassExam render only their product's dashboard features", a
   assert.equal(walk(tree, node => node.type?.name === "PassExamResults").length, 0);
   assert.equal(walk(tree, node => node.props?.href === "#passexam").length, 0);
   assert.equal(walk(tree, node => node.props?.role === "tablist").length, 0);
-  assert.ok(walk(tree, node => node.props?.href?.startsWith("/api/download/")).length > 0);
+  assert.ok(walk(tree, node => node.props?.href?.startsWith("/api/track-download/")).length > 0);
   assert.deepEqual(reads, ["/api/account/usage?days=30"]);
 
   app = application(t, { initialDashboard: true, product: "passexam", basePath: "/passexam" });
@@ -214,7 +226,7 @@ test("PassWisely and PassExam render only their product's dashboard features", a
   assert.ok(element(visiblePanel(tree), "PassExamResults"));
   assert.equal(visiblePanel(tree).props.id, tab(tree, "passexam").props["aria-controls"]);
   assert.equal(visiblePanel(tree).props["aria-labelledby"], tab(tree, "passexam").props.id);
-  assert.equal(walk(tree, node => node.props?.href?.startsWith("/api/download/") || node.props?.src === "/passwisely-logo.png").length, 0);
+  assert.equal(walk(tree, node => node.props?.href?.startsWith("/api/track-download/") || node.props?.src === "/passwisely-logo.png").length, 0);
   tab(tree, "downloads").props.onClick();
   assert.deepEqual(passExamDownloadLinks(visiblePanel(app.render())), passExamDownloadPaths);
 });
@@ -672,7 +684,7 @@ for (const locale of ["zh", "en"]) test(`real ${locale} Dashboard offers all thr
     const links = walk(card, item => item.type === "a");
     if (artifact.available) {
       assert.equal(links.length, 1);
-      assert.equal(links[0].props.href, `/api/download/${platform}`);
+      assert.equal(links[0].props.href, `/api/track-download/${platform}`);
       assert.match(links[0].props["aria-label"], platform === "mac-arm64" ? /macOS Apple silicon/ : platform === "mac-x64" ? /macOS Intel/ : /Windows x64/);
     } else assert.equal(links.length, 0);
     if (artifact.liveAudio === "not_included") assert.match(text(card), locale === "zh" ? /不含实时音频/ : /No live audio/);
@@ -706,7 +718,7 @@ for (const locale of ["zh", "en"]) test(`real ${locale} Dashboard Intel v2 stays
       if (platform === pendingPlatform) {
         assert.equal(links.length, 0);
         assert.match(text(card), locale === "zh" ? /安装包准备中，暂时无法下载/ : /Installer pending; not available yet/);
-      } else assert.equal(links[0].props.href, `/api/download/${platform}`);
+      } else assert.equal(links[0].props.href, `/api/track-download/${platform}`);
     }
   }
 });

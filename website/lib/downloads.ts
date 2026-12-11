@@ -65,16 +65,3 @@ export function downloadUrl(platform: string): string | null {
   const artifact = downloadArtifact(platform);
   return artifact?.available ? artifact.url : null;
 }
-
-export function downloadResponse(platform: string): Response {
-  const artifact = downloadArtifact(platform);
-  if (!artifact) return new Response("Download not found.", { status: 404 });
-  if (!artifact.available) return new Response("This release is being verified. Please try again later.", {
-    status: 503, headers: { "cache-control": "no-store", "retry-after": "300" },
-  });
-  return new Response(null, { status: 307, headers: {
-    location: artifact.url, "cache-control": "no-store", "referrer-policy": "no-referrer",
-    "x-content-type-options": "nosniff", "x-passwisely-release-version": artifact.version,
-    ...(artifact.sha256 ? { "x-passwisely-artifact-sha256": artifact.sha256 } : {}),
-  } });
-}

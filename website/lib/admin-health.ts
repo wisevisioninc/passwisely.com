@@ -2,6 +2,8 @@ import { env } from "cloudflare:workers";
 import { AI_PROVIDER_CATALOG } from "@/lib/ai-catalog";
 import { getDefaultAiConfig } from "@/lib/ai-config";
 import { getPublicSiteOrigin } from "./public-site";
+import { downloadUrl } from "./downloads";
+import { signInstallerUrl } from "./oss-release-signing.mjs";
 
 export type HealthState = "healthy" | "degraded" | "down";
 
@@ -113,9 +115,9 @@ async function hostHealth(): Promise<{ service: ServiceHealth; host: HostHealth 
 async function publicSiteHealth(): Promise<ServiceHealth[]> {
   const checks: Array<[string, string, ServiceHealth["group"], string]> = [
     ["website", "官方网站", "runtime", "/"],
-    ["mac-arm64", "macOS Apple 芯片安装包", "delivery", "/api/download/mac-arm64"],
-    ["mac-x64", "macOS Intel 安装包", "delivery", "/api/download/mac-x64"],
-    ["windows-x64", "Windows x64 安装包", "delivery", "/api/download/windows-x64"],
+    ["mac-arm64", "macOS Apple 芯片安装包", "delivery", ""],
+    ["mac-x64", "macOS Intel 安装包", "delivery", ""],
+    ["windows-x64", "Windows x64 安装包", "delivery", ""],
   ];
   let origin: string;
   try {
@@ -125,8 +127,14 @@ async function publicSiteHealth(): Promise<ServiceHealth[]> {
       id, name, group, state: "degraded", detail: "PUBLIC_SITE_URL 配置无效",
     }));
   }
-  return Promise.all(checks.map(([id, name, group, path]) =>
-    timedFetch(id, name, group, `${origin}${path}`)));
+  return Promise.all(checks.map(async ([id, name, group, path]) => {
+    if (group !== "delivery") return timedFetch(id, name, group, `${origin}${path}`);
+    try {
+      const url = downloadUrl(id);
+      if (url) return timedFetch(id, name, group, await signInstallerUrl(url, "HEAD", environment()), { redirect: "error" });
+    } catch { /* Signing errors must not expose a credential or URL. */ }
+    return { id, name, group, state: "degraded", detail: "安装包未就绪或下载签名配置缺失" };
+  }));
 }
 
 export async function getAdminHealth(databaseLatencyMs: number): Promise<{

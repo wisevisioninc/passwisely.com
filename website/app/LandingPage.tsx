@@ -1039,8 +1039,8 @@ export function LandingPage({
     [
       tr("怎样开始使用？", "How do I get started?"),
       tr(
-        `下载适合电脑的安装包，安装后注册或登录。新账户可获得 ${TRIAL_CREDITS} 个体验积分，通过截图、文字或实时对话开始使用。`,
-        `Download the build for your computer, install it, and create an account. New accounts receive ${TRIAL_CREDITS} trial credits. Start with a screenshot, a typed question, or a live conversation.`,
+        `注册或登录后，下载适合电脑的安装包。新账户可获得 ${TRIAL_CREDITS} 个体验积分，通过截图、文字或实时对话开始使用。`,
+        `Create an account or sign in, then download the installer for your computer. New accounts receive ${TRIAL_CREDITS} trial credits. Start with a screenshot, a typed question, or a live conversation.`,
       ),
     ],
     [
@@ -1456,8 +1456,8 @@ export function LandingPage({
               </h2>
               <p>
                 {tr(
-                  `免费下载，新用户注册赠送 ${TRIAL_CREDITS} 积分。月包按需手动续购，无自动续费。`,
-                  `Download for free and start with ${TRIAL_CREDITS} welcome credits. Renew a monthly pack manually whenever you need it.`,
+                  `注册或登录后免费下载，新用户注册赠送 ${TRIAL_CREDITS} 积分。月包按需手动续购，无自动续费。`,
+                  `Sign in to download for free. New accounts start with ${TRIAL_CREDITS} welcome credits. Renew a monthly pack manually whenever you need it.`,
                 )}
               </p>
             </div>
@@ -1517,8 +1517,8 @@ export function LandingPage({
             </h2>
             <p>
               {tr(
-                "准备好你的问题，剩下的从这里开始。",
-                "Bring your questions. Build your next answer.",
+                "注册或登录后即可免费下载。",
+                "Create an account or sign in to download for free.",
               )}
             </p>
             <Downloads locale={locale} detection={downloadDetection} compact />

@@ -27,19 +27,24 @@ export async function fetchModelProvider(
   // transport ends its 20s timer on secureConnect, not on response headers.
   // It owns connection-only retries within ONE shared 90s total budget.
   try {
-    return await fetch(qwen ? QWEN_LOOPBACK : kimi ? KIMI_LOOPBACK : origin, {
+    const response = await fetch(qwen ? QWEN_LOOPBACK : kimi ? KIMI_LOOPBACK : origin, {
       ...init, headers, signal,
       ...(product === "passexam" && provider === "kimi" ? { redirect: "manual" as const } : {}),
     });
+    // Older desktop services do not have a Kimi handler. Only the local
+    // router's exact miss proves that the request never reached Moonshot.
+    if (!kimi || response.status !== 404 ||
+        response.headers.get("content-type") !== "application/json" ||
+        await response.clone().text().catch(() => null) !== '{"error":"Not found"}') return response;
+    await response.body?.cancel();
   } catch {
-    // fetch rejects before any response headers, which in practice means the
-    // loopback process is not running; use the direct route rather than fail.
-    if (!kimi || signal.aborted) return null;
-    try {
-      headers.delete("x-wise-total-timeout-ms");
-      return await fetch(origin, { ...init, headers, signal });
-    } catch {
-      return null;
-    }
+    if (!kimi) return null;
+  }
+  if (signal.aborted) return null;
+  headers.delete("x-wise-total-timeout-ms");
+  try {
+    return await fetch(origin, { ...init, headers, signal });
+  } catch {
+    return null;
   }
 }

@@ -79,3 +79,24 @@ test("a cancelled Kimi request is not retried on the direct origin", async t => 
   assert.equal(await fetchModelProvider("kimi", "https://api.moonshot.cn/v1/chat/completions", { signal: abort.signal }, 90_000), null);
   assert.equal(attempts, 1);
 });
+
+test("only a missing local Kimi handler falls back after a 404, preserving the request deadline", async t => {
+  const origin = "https://api.moonshot.cn/v1/chat/completions";
+  const calls = [];
+  let body = '{"error":"Not found"}';
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    calls.push({ url, signal: init.signal });
+    if (url === origin) return new Response("ok");
+    return new Response(body, { status: 404, headers: { "content-type": "application/json" } });
+  });
+  const result = await fetchModelProvider("kimi", origin, { method: "POST", body: "{}" }, 90_000);
+  assert.equal(await result.text(), "ok");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, origin);
+  assert.equal(calls[0].signal, calls[1].signal);
+  body = '{"error":{"message":"Model not found"}}';
+  const upstream = await fetchModelProvider("kimi", origin, {}, 90_000);
+  assert.equal(upstream.status, 404);
+  assert.equal(await upstream.text(), body);
+  assert.equal(calls.length, 3);
+});

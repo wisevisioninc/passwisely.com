@@ -21,6 +21,24 @@ type Message = OpenAI.Chat.ChatCompletionMessageParam;
 // programming language alone does not mean the current question needs code.
 const CODING_CONTEXT = /编程|算法|代码|实现.{0,8}(?:接口|函数|方法)|复杂度|动态规划|二叉树|最短路|```|\b(?:algorithm\w*|coding|implement|leetcode|complexity|def|function)\b/i;
 
+// Select checks from the problem description. Keep unrelated graph and
+// interval strategies out of each other's context, especially on long inputs.
+function codingChecksFor(text: string): string {
+  if (!CODING_CONTEXT.test(text)) return "";
+  const checks: string[] = [];
+  if (/最短路|最短距离|边权|权边|shortest (?:path|distance)|edge weights?/i.test(text)) {
+    checks.push("最短路自检：堆项固定为(距离,节点)，入堆时核对两项。若需调边权使距离等于目标，先保存可调边下标，全部置上界，每次按当前权重重建图。初始距离小于目标才无解，等于即返回，大于必须继续。按下标每次只降一条至下界并立即重算，首次不超目标给当前边补差即停，未处理边保持上界。");
+  }
+  if (/不重叠|不能共用|互不相交|non[- ]?overlapping|disjoint intervals/i.test(text)) {
+    checks.push("区间自检：求最多不重叠区间且规模允许时，先建二维布尔表 valid[l][r] 表示区间是否合法。必须用两层循环做前缀DP：外层右端点 r 递增，先 dp[r+1]=dp[r]，内层遍历 l=0..r，若 valid[l][r] 则 dp[r+1]=max(dp[r+1],dp[l]+1)。不要压缩为单个起点，否则可能漏掉相邻的短区间。");
+  }
+  if (/覆盖.{0,8}(?:线段|区间)|(?:线段|区间).{0,8}覆盖|interval cover/i.test(text)) {
+    checks.push("连续区间覆盖自检：按实际左端点排序，每次选左端点不超过已覆盖边界且右端点最远的区间，不能推进则失败。每次扩展都计数。");
+  }
+  return "\n" + (checks.length ? checks.join("\n") : ALGORITHM_CHECKS)
+    + "\n输出前用反例手推实际代码，核对每个分支是否可达、状态更新和返回值是否符合题意。只输出核验后的答案。";
+}
+
 function serializedBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
 }
@@ -87,9 +105,7 @@ export function buildConversationMessages(input: {
   const finalTranscripts = input.transcripts
     .filter(segment => segment.isFinal && segment.text.trim())
     .slice().sort((a, b) => a.receivedAt - b.receivedAt);
-  const codingChecks = CODING_CONTEXT.test(question || finalTranscripts.at(-1)?.text || "") ? `
-${ALGORITHM_CHECKS}
-输出前用反例手推代码。若是等收益不重叠区间，逐个右端点 r 更新 dp[r+1]=max(dp[r],max(dp[l]+1))，内层必须枚举全部合法左端点 l，不做端点压缩或只存一个端点。逐项调参时保留未处理项的初值，绝不同时降至下界。只输出核验后的答案。` : "";
+  const codingChecks = codingChecksFor(question || finalTranscripts.at(-1)?.text || "");
   const system: Message = {
     role: "system",
     content: `你是实时面试助手。优先回答当前明确问题，直接给结论，按要求答全，不复述题目。不要强制输出代码或 JSON。

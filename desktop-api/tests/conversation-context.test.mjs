@@ -119,6 +119,21 @@ test("transcript-only, screenshot-only and text-only requests do not require pro
   assert.deepEqual(transcripts(build({ transcripts: [segment("1", "未定稿", { isFinal: false })] })), []);
 });
 
+test("live checks are selected by problem family without adding unrelated strategies", () => {
+  const prompt = question => build({ question }).messages[0].content;
+  const graph = prompt("请实现一个函数，计算有向图中的最短距离");
+  assert.match(graph, /最短路自检/);
+  assert.doesNotMatch(graph, /区间自检/);
+  const intervals = prompt("Implement a function to select non-overlapping intervals");
+  assert.match(intervals, /区间自检/);
+  assert.doesNotMatch(intervals, /最短路自检/);
+  const cover = prompt("编程题：求完整覆盖线段的最少区间数");
+  assert.match(cover, /连续区间覆盖自检/);
+  assert.doesNotMatch(cover, /前缀DP/);
+  assert.doesNotMatch(prompt("编程题：按顺序合并两个队列"), /可调边|区间自检/);
+  assert.doesNotMatch(prompt("如何给团队做季度总结？"), /算法自检|最短路自检|区间自检/);
+});
+
 test("context keeps complete recent final utterances before older oversized text", () => {
   const result = build({ transcripts: [
     segment("1", "旧转录".repeat(100_000)),

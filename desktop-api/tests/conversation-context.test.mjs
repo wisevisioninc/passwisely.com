@@ -93,6 +93,14 @@ test("conversation and screenshot prompts share bounded algorithm checks without
   for (const prompt of [build({ question: "实现接口" }).messages[0].content, solutionSystem()]) {
     assert.equal(prompt.split(ALGORITHM_CHECKS).length, 2);
   }
+  assert.ok(build({ transcripts: [segment("1", "Implement a queue")] }).messages[0].content.includes(ALGORITHM_CHECKS));
+  for (const input of [
+    { question: "请介绍你的工作经历", codeLanguage: "python" },
+    { question: "如何解决团队冲突？", transcripts: [segment("1", "请实现函数")] },
+    { transcripts: [segment("1", "请讨论算法", { isFinal: false })] },
+  ]) {
+    assert.ok(!build(input).messages[0].content.includes(ALGORITHM_CHECKS));
+  }
 });
 
 test("transcript-only, screenshot-only and text-only requests do not require programming code", () => {

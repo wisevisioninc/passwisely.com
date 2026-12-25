@@ -88,3 +88,20 @@ python3.12 test/leetcode/scripts/judge.py \
 判题使用 Python≥3.10（本轮使用3.12.14），以支持现代Python类型注解；低版本标记未验证，不能当作模型算法失败。`--boundary` 额外启用四个回归用例，覆盖两棵 2000 节点深树、相邻回文和中间有间隔的回文。冻结的 169 个用例保持不变。本地 driver 不提高默认递归限制，深树失败不代表 LeetCode 服务使用相同配置。
 
 本轮实测报告见 [reports/mac-leetcode-20.md](reports/mac-leetcode-20.md)。20次模型调用采用原生Mac手输链路，未在本轮重测真实ASR或截图提交AI。
+
+若回答记录标明中断、失败、未正常结束或仅保留部分内容，即使已经收到可执行的代码块，判题也计为失败。旧版只含题目标识和答案的记录仍可用于离线功能检查。
+
+## 回文和图构造错题的离线复查
+
+```sh
+# 只交叉核对参考答案，Linux 和 Mac 均可运行，不读取模型答案
+python3 test/leetcode/scripts/verify_counterexamples.py --self-check
+
+# 完成上面的 Mac 沙箱自检后，对文本、截图各自的结果目录分别运行
+python3.12 test/leetcode/scripts/verify_counterexamples.py \
+  --results /private/tmp/passwisely-test-run-NEW --allow-execution
+```
+
+脚本穷举由 `abc` 组成的长度 1–6 的字符串及所有合法 k，共 6,015 组，包含相邻和间隔回文。另测 2,000 个连续 `a`、k=2 的上界输入。图题枚举三点连通图，每条候选边可缺失、待赋权或固定为 1 或 4，目标距离取 1–6，共 324 组。短串用递归枚举区间，图题用穷举赋权计算直达和经中间点两条路径的最短距离，分别与仓库参考实现交叉核对。
+
+两个目标题在同一个目录内各需一份 `*.answer.json`，其他题不参与本项统计。脚本仅通过 `judge.evaluate` 分批隔离判题，向标准输出写入 JSON 汇总，不调用模型。缺题、重复、失败或未验证均返回非零退出码。这组补充用例单独计分，保留原有固定回归和边界测试。

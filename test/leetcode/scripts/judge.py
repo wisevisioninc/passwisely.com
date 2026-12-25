@@ -3,6 +3,18 @@
 import argparse, copy, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
 from verify import ROOT, load_references, owner, read
 
+def complete_answer(record):
+    """Keep legacy answer-only fixtures, but never score a known interrupted stream."""
+    answer = record.get('answer', record.get('fullAnswer'))
+    solution = record.get('solution')
+    if (not isinstance(answer, str) or not answer.strip() or record.get('error')
+            or record.get('status', 'completed') != 'completed'
+            or record.get('success', True) is not True
+            or record.get('finishReason', 'stop') != 'stop'
+            or ('solution' in record and (not isinstance(solution, dict) or solution.get('notice')))):
+        return None
+    return answer
+
 def evaluate(fixture, answer):
     if sys.version_info < (3,10): return {'status':'unverified','reason':'benchmark requires Python>=3.10; use a compatible interpreter without rewriting model code'}
     blocks=re.findall(r'```(?:python3?|py)\s*\n(.*?)```',answer,flags=re.S|re.I)
@@ -49,7 +61,8 @@ if __name__=='__main__':
     for path in sorted(args.results.glob('*.answer.json')):
         record=read(path); fixture=read(ROOT/'cases'/(record['slug']+'.json'))
         fixture['cases'].extend({k:v for k,v in case.items() if k!='slug'} for case in extra if case['slug']==record['slug'])
-        verdict=evaluate(fixture,record.get('answer',record.get('fullAnswer','')))
+        answer=complete_answer(record)
+        verdict=evaluate(fixture,answer) if answer else {'status':'failed','reason':'missing, incomplete or failed response'}
         output.append({'slug':record['slug'],'pythonVersion':'.'.join(map(str,sys.version_info[:3])),**verdict})
     if not output: parser.error('no *.answer.json records found')
     destination=args.results/('verdicts-with-boundary.json' if args.boundary else 'verdicts.json')

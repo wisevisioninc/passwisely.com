@@ -40,6 +40,15 @@ class Solution:
 verdict = judge.evaluate(fixture, authored_answer)
 assert verdict['status'] == 'passed', verdict
 
+# A stream may drop after the entire code block was received. Its code can
+# pass every case, but the user still did not receive a completed response.
+assert judge.complete_answer({'answer': authored_answer}) == authored_answer
+complete = {'status': 'completed', 'finishReason': 'stop', 'fullAnswer': authored_answer}
+assert judge.complete_answer(complete) == authored_answer
+for failure in [{'status': 'error'}, {'success': False}, {'error': 'Connection dropped'},
+                {'finishReason': 'length'}, {'finishReason': None}, {'solution': {'notice': 'Partial'}}]:
+    assert judge.complete_answer({**complete, **failure}) is None
+
 python_binary = os.path.realpath(sys.executable)
 framework = Path(os.path.realpath(sys.base_prefix)) / 'Resources/Python.app/Contents/MacOS/Python'
 if '/Python3.framework/' in python_binary and framework.is_file():

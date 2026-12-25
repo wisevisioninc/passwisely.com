@@ -89,7 +89,7 @@ export function buildConversationMessages(input: {
     .slice().sort((a, b) => a.receivedAt - b.receivedAt);
   const codingChecks = CODING_CONTEXT.test(question || finalTranscripts.at(-1)?.text || "") ? `
 ${ALGORITHM_CHECKS}
-输出前用反例手推实际代码，确保初值和每步更新与思路一致。等收益不重叠区间中，前缀最优值单调不减，同一终点下起点越靠右越优。逐项调参时，未处理项保持初值，验证多个可调项共同生效的情形。只输出最终答案。` : "";
+输出前用反例手推代码。若是等收益不重叠区间，逐个右端点 r 更新 dp[r+1]=max(dp[r],max(dp[l]+1))，内层必须枚举全部合法左端点 l，不做端点压缩或只存一个端点。逐项调参时保留未处理项的初值，绝不同时降至下界。只输出核验后的答案。` : "";
   const system: Message = {
     role: "system",
     content: `你是实时面试助手。优先回答当前明确问题，直接给结论，按要求答全，不复述题目。不要强制输出代码或 JSON。

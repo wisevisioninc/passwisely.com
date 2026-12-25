@@ -77,6 +77,15 @@ test("current question and screenshot parts stay together and language guidance 
   assert.equal(result.truncated, false);
 });
 
+test("text-only questions omit empty audio context and preserve code and language requirements", () => {
+  const result = build({ question: "请实现这个接口", codeLanguage: "rust", responseLanguage: "en" });
+  assert.doesNotMatch(currentText(result), /引用的实时对话/);
+  assert.match(currentText(result), /当前明确问题：\n请实现这个接口/);
+  assert.match(result.messages[0].content, /完整实现/);
+  assert.match(result.messages[0].content, /use Rust/);
+  assert.match(result.messages[0].content, /Answer in English/);
+});
+
 test("transcript-only, screenshot-only and text-only requests do not require programming code", () => {
   for (const input of [
     { transcripts: [segment("1", "请说明如何处理团队冲突")] },

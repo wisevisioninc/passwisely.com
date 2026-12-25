@@ -153,3 +153,41 @@ test("the gRPC client sends the reasoning level, counts empty deltas as thinking
   assert.equal(await client.warmUp(), false);
   client.close();
 });
+
+test("a screenshot sends one request even for an empty or incomplete response", async () => {
+  for (const [content, outcome] of [
+    ["null", "error"], ['{"problem_statement":"","code":""}', "error"],
+    ['{"problem_statement":"给定一个整数"}', "error"],
+    [complete, "partial"], [complete.slice(0, -1), "partial"],
+    [JSON.stringify({ ...answer, problem_statement: "给定一个整数" }), "complete"],
+  ]) {
+    const { helper, events } = fixture();
+    let calls = 0;
+    helper.wiseGrpcClient = { async streamChat(request, _options, update) {
+      calls++;
+      assert.equal(request.messages[1].content.filter(p => p.type === "image_url").length, 2);
+      update(content, "actual-model");
+      return finished(content);
+    } };
+    const img = { data: "ZmFrZQ==", mimeType: "image/jpeg" };
+    const result = await helper.solveScreenshotProblemHelper([img, img], "", new AbortController().signal);
+    assert.equal(calls, 1);
+    assert.equal(result.success, outcome !== "error");
+    assert.equal(Boolean(result.data?.notice), outcome === "partial");
+    if (result.success) assert.equal(result.data.code, answer.code);
+    assert.ok(events.filter(event => event.event === "solution-progress").length <= 1, "avoid duplicate final previews");
+  }
+});
+
+test("debugging asks for a full corrected implementation with the same output budget as solve", async () => {
+  const { helper } = fixture();
+  helper.wiseGrpcClient = { async streamChat(request, _options, update) {
+    assert.equal(request.max_tokens, 4096);
+    assert.match(request.messages[1].content[0].text, /complete implementation/);
+    update(complete, "actual-model");
+    return finished();
+  } };
+  const result = await helper.processExtraScreenshotsHelper("task", [], "python", "", new AbortController().signal);
+  assert.equal(result.success, true);
+  assert.equal(result.data.code, answer.code);
+});

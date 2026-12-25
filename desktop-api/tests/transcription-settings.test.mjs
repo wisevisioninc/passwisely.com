@@ -228,7 +228,7 @@ test("speech preload IPC reaches independent settings operations and never confi
   assert.equal(signal.aborted, false);
   assert.equal(f.service.getSnapshot().answers[0].status, "preparing");
   assert.equal(configureCalls, 0);
-  answer.resolve({ model: "fixture-only", choices: [{ message: { content: "authored result" } }] });
+  answer.resolve({ model: "fixture-only", choices: [{ finish_reason: "stop", message: { content: "authored result" } }] });
   await tick();
   assert.equal(f.service.getSnapshot().answers[0].status, "completed");
 });

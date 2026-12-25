@@ -3,6 +3,7 @@ import type { CodeLanguage, OutputLanguageId } from "../languages";
 import { randomUUID } from "node:crypto";
 import type OpenAI from "openai";
 import { buildConversationMessages } from "./ConversationContext";
+import { requireCompleteAnswer } from "./ConversationAnswer";
 import { MAX_SCREENSHOTS } from "../screenshotLimits";
 import { DEFAULT_TRANSCRIPTION_PROFILE, getTranscriptionProfile } from "./transcription";
 import type { TranscriptionProfileId } from "./transcription";
@@ -306,15 +307,19 @@ export class LiveSessionService {
       const completion = await this.deps.stream(built.messages, controller.signal, (text, model) => {
         if (!current() || controller.signal.aborted) return;
         if (Buffer.byteLength(text) > MAX_ANSWER_BYTES) { controller.abort(new Error("回答超过 128 KB，已停止。")); return; }
-        answer.text = text; answer.model = model; answer.status = "streaming"; this.trimAnswers(); this.emit();
-        if (text) submitted();
+        const firstContent = answer.status === "preparing";
+        if (firstContent && !text.trim()) return;
+        answer.text = text; answer.model = model; answer.status = "streaming"; this.trimAnswers(); this.emit(firstContent);
+        if (firstContent) submitted();
       });
+      controller.signal.throwIfAborted();
+      if (!current()) return;
+      const finalText = requireCompleteAnswer(completion);
       // A real content update or successful completion establishes submission.
       // Image preparation/network failures leave the pending snapshot available.
       await submitted();
       controller.signal.throwIfAborted();
       if (!current()) return;
-      const finalText = completion.choices[0]?.message?.content || answer.text;
       if (Buffer.byteLength(finalText) > MAX_ANSWER_BYTES) {
         answer.text = limitedText(finalText, MAX_ANSWER_BYTES);
         throw new Error("回答超过 128 KB，内容未完整保留。");

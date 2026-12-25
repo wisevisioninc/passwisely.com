@@ -545,6 +545,39 @@ test("first real content consumes the accepted image snapshot once; Trash failur
   assert.match(state.screenshotError, /Trash unavailable/);
 });
 
+test("first visible text publishes immediately, later deltas coalesce and a missing final answer retains the preview as an error", async context => {
+  const response = deferred(); let update;
+  const f = fixture(context, {
+    stream(_messages, _signal, content) { update = content; return response.promise; },
+  });
+  await f.service.ask({ question: "新问题", includeScreenshots: false });
+  const count = f.publications.length;
+  update(" \n", "fixture-model");
+  assert.equal(f.publications.length, count);
+  update("首段", "fixture-model");
+  assert.equal(f.publications.length, count + 1);
+  assert.equal(f.publications.at(-1).answers[0].status, "streaming");
+  assert.equal(f.publications.at(-1).answers[0].text, "首段");
+  update("首段和第二段", "fixture-model");
+  assert.equal(f.publications.length, count + 1);
+  response.resolve(completion(""));
+  await settled(() => f.service.getSnapshot().answers[0].status === "error");
+  assert.equal(f.publications.at(-1).answers[0].text, "首段和第二段");
+  assert.match(f.publications.at(-1).answers[0].error, /未返回有效内容/);
+});
+
+test("blank streams and invalid completions without visible output leave pending screenshots available", async context => {
+  for (const result of [completion(" \n"), completion("```python\nprint(1)"), { choices: [] },
+    { choices: [{ finish_reason: "length", message: { content: "partial" } }] }]) {
+    const f = fixture(context, {
+      async stream(_messages, _signal, update) { update(" \t", "fixture-model"); return result; },
+    });
+    await f.service.ask({ question: "看图解答", includeScreenshots: true });
+    await settled(() => f.service.getSnapshot().answers[0].status === "error");
+    assert.equal(f.consumed.length, 0);
+  }
+});
+
 test("cancelled image loading does not consume; an in-flight accepted-image cleanup prevents a second image request until settled", async context => {
   const images = deferred();
   const f = fixture(context, { images: () => images.promise });

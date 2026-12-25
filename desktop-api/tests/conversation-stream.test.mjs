@@ -182,6 +182,37 @@ test("conversation rejects truncated and oversized output while preserving prior
   }
 });
 
+test("a stop event cannot turn empty answers or unfinished code into a success or trigger a paid retry", async () => {
+  for (const content of ["", " \r\n ", null, "```py\nprint(1)", "  ~~~~js\r\nx()\r\n~~~", "```\ntext\n~~~", "```\ncode\n```oops"]) {
+    const { helper, calls } = fixture("wise");
+    const updates = [];
+    let requests = 0;
+    helper.wiseGrpcClient = { async streamChat(_body, _options, update) {
+      requests++;
+      update(content?.trim() ? content : "部分内容", "actual-model");
+      return completion(content);
+    } };
+    await assert.rejects(helper.streamConversation(messages, new AbortController().signal, text => updates.push(text)),
+      content?.trim() ? /代码块未闭合/ : /未返回有效内容/);
+    assert.deepEqual(updates, [content?.trim() ? content : "部分内容"]);
+    assert.equal(requests, 1);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("complete Markdown accepts inline spans, long fences, mixed markers and multiple blocks", async () => {
+  for (const content of [
+    "Use `x` or ```x``` here.", "```x```", "    ```literal",
+    "````markdown\n```python\nprint(1)\n```\n````",
+    "  ~~~js\r\nx()\r\n  ~~~~ \t\r\n\n```py\nprint(2)\n```",
+  ]) {
+    const { helper } = fixture("wise");
+    helper.wiseGrpcClient = { async streamChat() { return completion(content); } };
+    const result = await helper.streamConversation(messages, new AbortController().signal, () => {});
+    assert.equal(result.choices[0].message.content, content);
+  }
+});
+
 test("conversation deadline aborts the shared transport and releases resources", async context => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
   const { helper } = fixture("wise");

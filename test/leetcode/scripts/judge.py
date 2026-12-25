@@ -41,7 +41,7 @@ def evaluate(fixture, answer):
         return {'status':'passed' if len(checks)==len(fixture['cases']) and all(x['passed'] for x in checks) else 'failed','passed':sum(x['passed'] for x in checks),'total':len(fixture['cases']),'cases':checks,'scope':'saved-code functional cases in OS sandbox; does not prove full constraints/complexity'}
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('--results',type=pathlib.Path,required=True); parser.add_argument('--allow-execution',action='store_true'); parser.add_argument('--boundary',action='store_true',help='include the three saved adversarial regressions'); args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__); parser.add_argument('--results',type=pathlib.Path,required=True); parser.add_argument('--allow-execution',action='store_true'); parser.add_argument('--boundary',action='store_true',help='include the saved adversarial regressions'); args=parser.parse_args()
     if not args.allow_execution: parser.error('explicit --allow-execution required; saved model code executes inside OS sandbox')
     from boundary_generators import load_cases
     extra=load_cases() if args.boundary else []

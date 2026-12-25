@@ -74,9 +74,9 @@ export function requireCodeLanguage(value: unknown = DEFAULT_CODE_LANGUAGE): (ty
 }
 export function responseLanguageInstruction(value: unknown = DEFAULT_OUTPUT_LANGUAGE, allowExplicitQuestion = false): string {
   const language = requireOutputLanguage(value);
-  return `Answer in ${language.instructionName} (${language.id}). All explanatory prose and code comments use this language; code syntax, identifiers, API names, commands and necessary technical terms may retain their original form. JSON property names must remain exactly as requested.${allowExplicitQuestion ? " Follow a different language only when the current explicit user question requests it." : ""}`;
+  return `Answer in ${language.instructionName} (${language.id}), including code comments. Preserve identifiers, commands, technical terms and JSON keys.${allowExplicitQuestion ? " Only the current explicit user question may override this language." : ""}`;
 }
 export function codeLanguageInstruction(value: unknown = DEFAULT_CODE_LANGUAGE): string {
   const language = requireCodeLanguage(value);
-  return `When the task calls for code, use ${language.instructionName} unless the current explicit user question requests a different programming language. This preference does not require generating code for non-programming questions.`;
+  return `For code, use ${language.instructionName} unless the current question explicitly requests another language. This does not require generating code.`;
 }

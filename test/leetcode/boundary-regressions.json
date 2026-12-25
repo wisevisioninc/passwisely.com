@@ -38,6 +38,17 @@
       "expected": 2,
       "kind": "boundary",
       "purpose": "Two adjacent single-character palindromes beat the longer palindrome. Retaining only the minimum left endpoint for each right endpoint discards the optimal prefix state."
+    },
+    {
+      "slug": "maximum-number-of-non-overlapping-palindrome-substrings",
+      "name": "skip-between-disjoint-intervals",
+      "generator": {
+        "type": "literal",
+        "args": ["aaxbb", 2]
+      },
+      "expected": 2,
+      "kind": "boundary",
+      "purpose": "Selecting aa and bb requires carrying the first selection past x before evaluating the second. Propagating skipped characters only after all selections loses this result."
     }
   ]
 }

@@ -50,7 +50,7 @@ def verify():
     assert dict(diffs)=={'Easy':8,'Medium':8,'Hard':4}, diffs
     from boundary_generators import load_cases
     boundary=load_cases()
-    assert len(boundary)==3
+    assert len(boundary)==4
     for case in boundary:
         module, actual=owner(modules,case['slug'],copy.deepcopy(case['args']))
         assert module.validate(case['slug'],case['args'],actual,case['expected']), case['name']

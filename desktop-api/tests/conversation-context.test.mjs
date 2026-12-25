@@ -86,6 +86,15 @@ test("text-only questions omit empty audio context and preserve code and languag
   assert.match(result.messages[0].content, /Answer in English/);
 });
 
+test("conversation and screenshot prompts share bounded algorithm checks without duplicating them", () => {
+  const load = createProductionTsLoader({ env: {} });
+  const { ALGORITHM_CHECKS, solutionSystem } = load(fileURLToPath(new URL("../../electron/solutionStream.ts", import.meta.url)));
+  assert.ok(ALGORITHM_CHECKS.length > 0 && ALGORITHM_CHECKS.length <= 150);
+  for (const prompt of [build({ question: "实现接口" }).messages[0].content, solutionSystem()]) {
+    assert.equal(prompt.split(ALGORITHM_CHECKS).length, 2);
+  }
+});
+
 test("transcript-only, screenshot-only and text-only requests do not require programming code", () => {
   for (const input of [
     { transcripts: [segment("1", "请说明如何处理团队冲突")] },
